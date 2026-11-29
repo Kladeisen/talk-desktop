@@ -1,0 +1,26 @@
+# gitleaks config for tools/sanitize-gate.sh: the default rules plus two reviewed
+# false positives. Each allowlist entry is scoped to one rule (generic-api-key), one
+# file AND the exact text of that one finding (regexTarget = "match"), so any other
+# finding on the same line, from any rule, is still reported.
+title = "talk-desktop sanitize gate"
+
+[extend]
+useDefault = true
+
+# A localStorage key name, not a credential.
+[[allowlists]]
+description = "desktop/plugin.js KEY_BOT_PLACE storage key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)desktop/plugin\.js$''']
+regexTarget = "match"
+regexes = ['''^KEY_BOT_PLACE = 'botPlacement\.v1'$''']
+
+# Fake key-shaped fixture the redaction tests assert never leaks.
+[[allowlists]]
+description = "tests/test_hermes_live.py fake SECRET fixture"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)tests/test_hermes_live\.py$''']
+regexTarget = "match"
+regexes = ['''^SECRET = "sk-proj-SECRETKEY1234567890"$''']
