@@ -66,6 +66,14 @@ def wayland_display():
 HELPER_ENV_ALLOWED = {'HOME','USER','LOGNAME','LANG','LC_ALL','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','XDG_SESSION_TYPE','XAUTHORITY','GDK_SCALE','GDK_DPI_SCALE','GTK_THEME','XDG_DATA_DIRS','XDG_CONFIG_HOME','XDG_CACHE_HOME','HYPRLAND_INSTANCE_SIGNATURE'}
 POPOUT_HINT = "; shift-click the pet for Hermes' own pop-out"
 WINDOWS_NO_HELPER = 'No Windows desktop helper in this build yet'
+SSH_NO_WINDOWS = "This backend runs in an SSH session, so it can't open windows on the viewer's screen"
+SSH_WINDOWS_OVERRIDE = 'TALK_DESKTOP_SSH_DESKTOP_WINDOWS'
+
+
+def ssh_session():
+    """True when this backend runs inside an SSH session: Hermes Desktop's remote-gateway spawn
+    passes --ssh-session-token-file, and sshd sets SSH_CONNECTION / SSH_CLIENT."""
+    return bool(os.environ.get('SSH_CONNECTION') or os.environ.get('SSH_CLIENT')) or '--ssh-session-token-file' in sys.argv
 
 
 def windows_helper(root=None):
@@ -95,6 +103,10 @@ def helper_runtime(root=None, check=False):
         return {'ok': True, 'reason': '', 'argv': list(argv), 'env': None, 'runtime': 'Windows desktop helper', 'platform': platform}
     if not platform.startswith('linux'):
         return refuse(f'Desktop pet windows are not supported on {platform} yet' + (POPOUT_HINT if check else ''))
+    if ssh_session() and os.environ.get(SSH_WINDOWS_OVERRIDE) != '1':
+        # Before the display lookup: its XDG_RUNTIME_DIR fallback would find the host user's own
+        # compositor, and the window would open on this machine's screen, not the viewer's.
+        return refuse(SSH_NO_WINDOWS + (POPOUT_HINT if check else ''))
     display = wayland_display()
     if not display:
         return refuse('The pop-out pet currently requires Linux Wayland layer-shell' if check else 'Desktop pet windows need a Wayland layer-shell compositor')

@@ -18,6 +18,9 @@ helper_runtime() (branch feat/windows-capability-gate) is NOT replaced: that is 
 The audit finding behind the case: a dashboard started over SSH without WAYLAND_DISPLAY falls back
 to $XDG_RUNTIME_DIR/wayland-* and reports desktopWindows:true.
 
+Fixed by t_c831aaa7: helper_runtime() refuses before the display lookup. The env
+TALK_DESKTOP_SSH_DESKTOP_WINDOWS=1 (exactly '1') restores the old behaviour for a deliberate setup.
+
 Standalone on purpose: no fixtures from the other topology files. No GTK, no network, no socket.
 """
 import importlib.util
@@ -32,7 +35,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
-T3 = 't_f26e92db T3: SSH-spawned backend must not open windows on its host display'
+SSH_REASON = "This backend runs in an SSH session, so it can't open windows on the viewer's screen"
+POPOUT_HINT = "; shift-click the pet for Hermes' own pop-out"
 STATE = {'lifecycle': 'idle', 'capabilities': ['bots', 'hidePet'], 'status': '', 'bands': [], 'muted': False}
 OWNER = {'profile': 'default', 'connection': 'local'}
 NEUTRAL_ARGV = ['hermes', 'serve', '--isolated', '--host', '127.0.0.1', '--port', '0']
@@ -128,15 +132,22 @@ def ssh_connection(monkeypatch, tmp_path):
     monkeypatch.setenv('SSH_CONNECTION', '203.0.113.7 50522 192.0.2.10 22')  # documentation addresses
 
 
+def ssh_client(monkeypatch, tmp_path):
+    monkeypatch.setenv('SSH_CLIENT', '203.0.113.7 50522 22')  # documentation address
+
+
 def ssh_session_token_file(monkeypatch, tmp_path):
     token = tmp_path / 'ssh-session-token'
     token.write_text('x')
     monkeypatch.setattr(sys, 'argv', NEUTRAL_ARGV + ['--ssh-session-token-file', str(token)])
 
 
+SIGNALS = pytest.mark.parametrize('signal', [ssh_connection, ssh_client, ssh_session_token_file],
+                                  ids=['SSH_CONNECTION', 'SSH_CLIENT', 'ssh-session-token-file'])
+
+
 @linux
-@pytest.mark.xfail(strict=True, reason=T3)
-@pytest.mark.parametrize('signal', [ssh_connection, ssh_session_token_file], ids=['SSH_CONNECTION', 'ssh-session-token-file'])
+@SIGNALS
 def test_t_f26e92db_t3_ssh_session_backend_refuses_desktop_windows(backend, monkeypatch, tmp_path, signal):
     signal(monkeypatch, tmp_path)
     module, broker, client, boundary = backend(spawn_ok=False)
@@ -157,11 +168,40 @@ def test_t_f26e92db_t3_ssh_session_backend_refuses_desktop_windows(backend, monk
     assert launch.status_code == 503, f'/companion/launch={launch.status_code} {launch.text} | {facts}'
     assert boundary.calls == [], f'spawn calls={boundary.calls} | {facts}'
     assert broker.child is None, f'child={broker.child!r} | {facts}'
+    assert caps['reason'] == SSH_REASON, f"reason={caps['reason']!r}"
+    assert runtime[1] == SSH_REASON + POPOUT_HINT, f'runtime() detail={runtime[1]!r}'
+    assert launch.json().get('detail') == SSH_REASON + POPOUT_HINT, f'launch={launch.text}'
+
+
+@linux
+@SIGNALS
+def test_t_f26e92db_t3_override_env_restores_desktop_windows_in_ssh_session(backend, monkeypatch, tmp_path, signal):
+    signal(monkeypatch, tmp_path)
+    monkeypatch.setenv('TALK_DESKTOP_SSH_DESKTOP_WINDOWS', '1')
+    module, broker, client, boundary = backend(spawn_ok=True)
+    assert_local_behaviour(module, broker, boundary)
+
+
+@linux
+@pytest.mark.parametrize('value', ['', '0', 'true'])
+def test_t_f26e92db_t3_override_only_exact_one(backend, monkeypatch, tmp_path, value):
+    ssh_connection(monkeypatch, tmp_path)
+    monkeypatch.setenv('TALK_DESKTOP_SSH_DESKTOP_WINDOWS', value)
+    module, broker, client, boundary = backend(spawn_ok=False)
+    caps = module.Broker.capabilities()
+    assert caps['desktopWindows'] is False and caps['reason'] == SSH_REASON, f'caps={caps}'
+    assert call_runtime(broker) == (503, SSH_REASON + POPOUT_HINT), f'calls={boundary.calls}'
+    assert boundary.calls == [], f'calls={boundary.calls}'
 
 
 @linux
 def test_t_f26e92db_t3_control_no_ssh_signal_keeps_desktop_windows(backend):
     module, broker, client, boundary = backend(spawn_ok=True)
+    assert_local_behaviour(module, broker, boundary)
+
+
+def assert_local_behaviour(module, broker, boundary):
+    """What 60abbdc reports for a local backend: windows offered, the --check run once, env ok."""
     caps = module.Broker.capabilities()
     assert caps['desktopWindows'] is True, f"desktopWindows={caps['desktopWindows']!r} caps={caps}"
     assert caps['reason'] == '', f"reason={caps['reason']!r}"
