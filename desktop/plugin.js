@@ -4651,7 +4651,11 @@ function installInAppBots(ctx) {
     const gen = ++probeGen; probedAt = Date.now()
     const set = (windows, reason) => {
       if (disposed || gen !== probeGen) return
-      if (windows === petCompanion.desktopWindows && reason === petCompanion.desktopReason) return
+      // The newest local answer is the same backend the hosted path uses: a refusal (or no bridge)
+      // also ends an older hostWindows:true, so neither the button nor a click acts on it.
+      const hostOff = windows === false && (petCompanion.hostWindows === true || petCompanion.hostReason !== reason)
+      if (!hostOff && windows === petCompanion.desktopWindows && reason === petCompanion.desktopReason) return
+      if (windows === false) { petCompanion.hostWindows = false; petCompanion.hostReason = reason }
       petCompanion.desktopWindows = windows; petCompanion.desktopReason = reason
       window.dispatchEvent(new CustomEvent('talk-desktop:companion'))
       window.dispatchEvent(new CustomEvent('talk-desktop:bots'))

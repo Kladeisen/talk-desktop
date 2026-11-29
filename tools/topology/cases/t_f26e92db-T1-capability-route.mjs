@@ -122,6 +122,27 @@ export default {
           `(petCompanion.desktopWindows=${w.companion().desktopWindows}, desktopReason=${JSON.stringify(w.companion().desktopReason)})`)
       },
     },
+    // Review of 8aa05c3: a click after a stale probe re-asks the local backend; its fresh refusal must win
+    // over an older hostWindows:true for both the button and the hosted pop-out path (the real click handler).
+    {
+      name: 'T1 remote-viewer: a stale click whose re-probe is refused: no pop-out intent, button hidden, reason kept',
+      async run() {
+        const w = await loaded('remote-viewer', { local: CAPS.linux, remote: CAPS.linux })
+        assert.equal(w.companion().hostWindows, true, 'precondition: the local backend could host at load')
+        assert.equal(popOutButtonShown(w), true, 'precondition: the button shows')
+        await w.advance(31000)
+        setCapabilities(w, 'here', CAPS.windowsNew)
+        const handler = cut("popout.addEventListener('click', ").slice("popout.addEventListener('click', ".length).replace(/\)\s*$/, '')
+        vm.runInContext('((popout) => (' + handler + '))({ disabled: false })({ stopPropagation() {} })', w.renderer.scope)
+        await w.advance(300)
+        const c = w.companion()
+        assert.notEqual(c.wantPopOut, true, `the click recorded a pop-out intent after the local refusal (hostWindows=${c.hostWindows}, desktopWindows=${c.desktopWindows})`)
+        assert.equal(c.hostWindows, false, 'the fresh local refusal must end hostWindows:true')
+        assert.equal(popOutButtonShown(w), false, 'the pop-out button still shows after the local refusal')
+        assert.equal(c.hostReason, CAPS.windowsNew.reason)
+        assert.deepEqual(w.monitors.violations, [])
+      },
+    },
     // Control (today's behaviour, must survive the fix): loaded on the local route the local answer gates the button.
     ...[[CAPS.windowsOld, false], [CAPS.linux, true]].map(([local, shown]) => ({
       name: `T1 control hosted-here: loaded on the local route, local broker says desktopWindows:${local.desktopWindows} -> pop-out button ${shown ? 'shown' : 'hidden'}`,
