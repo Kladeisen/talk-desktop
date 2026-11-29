@@ -136,7 +136,20 @@ export const ACTIONS = {
     },
     run(w) {
       if (typeof w.companion().restore !== 'function') return { done: () => ({ outcome: 'none', detail: 'petCompanion.restore is missing' }) }
-      return attributedLaunch(w, 'restore', () => { w.intent.pet = true; w.intent.userClosed = false; return w.companion().restore() }, 'Restore pets')
+      // The decided design (t_193de098, point 4): Restore pets puts back what the teardown record says
+      // was up (wantPopOut, bot switch), and without a record Pippa's pop-out with the bots as configured.
+      // A record that kept Pippa closed (the user's X) but had bot windows up restores the bot windows.
+      const want = restoreIntent(w)
+      const act = () => {
+        w.intent.pet = want.pet; w.intent.userClosed = false
+        if (want.bots !== null) w.intent.bots = want.bots
+        // Restore pets is the pop-out's own path (the palette's Pop out pet calls it when this machine
+        // hosts windows): a restore while the window is on an away route opens a pop-out there too.
+        if (want.pet) w.opened.push(w.clock.now())
+        return w.companion().restore()
+      }
+      if (want.pet) return attributedLaunch(w, 'restore', act, 'Restore pets')
+      return attributedBots(w, 'restore', act, 'Restore pets (record: bot windows, Pippa closed)')
     },
   },
   'bot-toggle': {
@@ -159,6 +172,30 @@ export const ACTIONS = {
   },
 }
 const GRACE_CLOSE = 2000  // the X: the helper exits at once; the transport hears of it within a pulse
+// What Restore pets is asked to put back, read from the teardown record (teardown.v1) at click time:
+// { pet, bots } (bots null: unchanged). Mirrors only the design's rule, not the plugin's code.
+function restoreIntent(w) {
+  let record = null
+  try { record = JSON.parse(w.storage.get('teardown.v1') || 'null') } catch {}
+  if (!record || typeof record !== 'object' || !['route', 'lease-expired', 'helper-exited'].includes(record.reason)) return { pet: true, bots: null }
+  const bots = record.botsEnabled === true
+  // Nothing but Pippa could come back (no bot windows in this topology): the restore brings Pippa.
+  return { pet: record.wantPopOut === true || !(bots && w.topo.bots.length > 0), bots }
+}
+// An action whose effect is "the desktop bot windows appear" (Pippa stays closed). Attributable as
+// for a launch: bot windows shown by a helper that started after the click. (Bot windows of a helper
+// that was already up, e.g. one still being reaped, explain nothing.)
+function attributedBots(w, cause, act, label) {
+  const t = w.clock.now(), shownBefore = w.petShown(), existing = new Set(w.helpers)
+  void w.as(cause, () => Promise.resolve().then(act)).catch(() => {})
+  return { done: () => {
+    const reasons = w.reasonsFor(cause, t)
+    if (w.petShown() && !shownBefore) return { outcome: 'none', detail: `${label}: the pop-out pet came back although the record kept it closed` }
+    if (w.aliveHelpers().some(h => !existing.has(h) && (h.state?.bots || []).length > 0)) return { outcome: 'effect', detail: `${label}: the desktop bot windows are back` }
+    if (reasons.length) return { outcome: 'reason', detail: reasons.join(' | ') }
+    return { outcome: 'none', detail: `${label}: no bot windows and no reason` }
+  } }
+}
 // An action whose effect is "the pop-out pet appears". Attributable because the setup leaves the
 // pet off with nothing that would bring it back by itself (never popped out, or closed by the
 // user): the pet was not shown before the click and is shown now. With bot windows already up the

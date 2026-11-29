@@ -39,14 +39,14 @@ export const KNOWN = [
     id: 'hosted-lease-lost-silently',
     todo: 'finding hosted-lease-lost-silently: the hosted pump releases after >3 failed pulses and stands down (wantPopOut=false) with no reason and no re-claim (suspend past the lease, backend restart, stale generation, 404/413, helper crash); a pop-out pressed meanwhile is dropped',
     cells: Object.fromEntries(['hosted-here', 'remote-viewer'].flatMap(t => [
-      [t + '/backend-restart', 'call mute chat bots reply bot-toggle' + (t === 'remote-viewer' ? ' popout' : '')],
-      [t + '/lease-expiry', 'close call mute chat bots reply bot-toggle' + (t === 'remote-viewer' ? ' popout' : '')],
-      [t + '/stale-generation', 'call mute chat bots reply bot-toggle' + (t === 'remote-viewer' ? ' popout' : '')],
+      [t + '/backend-restart', 'call mute chat bots reply bot-toggle'],
+      [t + '/lease-expiry', 'close call mute chat bots reply bot-toggle'],
+      [t + '/stale-generation', 'call mute chat bots reply bot-toggle'],
       [t + '/route-404', t === 'hosted-here' ? 'call mute chat bots reply' : 'call mute chat bots reply bot-toggle'],
-      [t + '/oversize-413', 'call mute chat bots reply popout bot-toggle'],
-      // remote-viewer/runtime-503/popout is not listed: the click gets its own (misleading) panel
-      // reason 'The pop-out needs the updated backend', so it is a `reason`, not a silent drop.
-      [t + '/runtime-503', 'close call mute chat bots reply bot-toggle' + (t === 'hosted-here' ? ' popout' : '')],
+      // popout is not listed for oversize-413 and runtime-503: the palette's Pop out pet runs Restore
+      // pets here (hostWindows), whose panel alert (restoreError) gives the click its reason.
+      [t + '/oversize-413', 'call mute chat bots reply bot-toggle'],
+      [t + '/runtime-503', 'close call mute chat bots reply bot-toggle'],
     ])),
   },
   {
@@ -61,40 +61,21 @@ export const KNOWN = [
       'local/renderer-reload': 'call mute chat bots reply bot-toggle',
       'multi-profile/renderer-reload': 'close call mute chat bots reply bot-toggle',
       'hosted-here/renderer-reload': 'call mute chat bots reply bot-toggle',
-      'remote-viewer/renderer-reload': 'call mute chat bots reply popout bot-toggle',
+      'remote-viewer/renderer-reload': 'call mute chat bots reply bot-toggle',
     },
   },
   {
     id: 'action-while-away-cancels-recovery',
-    todo: 'finding action-while-away-cancels-recovery: a pop-out or bot toggle while the owner route is away claims the away profile\'s broker and cancels the pending return recovery, so the pets that were up before the switch (pop-out, desktop bot pets) do not come back on return',
-    cells: { 'local/profile-switch-return': 'bot-toggle', 'multi-profile/profile-switch-return': 'popout bot-toggle' },
+    todo: 'finding action-while-away-cancels-recovery: a pop-out, bot toggle or Restore pets while the owner route is away claims the away profile\'s broker and cancels the pending return recovery, so the pets that were up before the switch (pop-out, desktop bot pets) do not come back on return',
+    // multi-profile/.../restore: Restore pets while away is the same explicit launch (t_ab8ab88a): it
+    // brings the bot windows up on the away profile and drops the return to the owner route.
+    cells: { 'local/profile-switch-return': 'bot-toggle', 'multi-profile/profile-switch-return': 'popout bot-toggle restore' },
   },
   {
     id: 'switch-window-lingers',
     todo: 'finding switch-window-lingers: after a profile switch the local transport announces \'Pets closed\' but the pop-out stays on screen, live-looking and clickable, until the broker reaps it at lease expiry (~8 s); a click meanwhile is posted, never reaches the owner, and the window vanishes before the view\'s 16 s \'Action timed out\', so the click is dropped silently',
     cells: Object.fromEntries(['local', 'multi-profile'].flatMap(t => ['profile-switch-return', 'fresh-chat']
       .map(e => [t + '/' + e, 'call mute chat bots reply']))),
-  },
-  {
-    id: 'restore-after-lost-lease',
-    todo: 'finding restore-after-lost-lease (t_ab8ab88a): Restore pets after a lost lease, profile switch, reload or remote/hosted error does not bring the pop-out back (inv4) or shows no reason (inv1)',
-    cells: {
-      'local/profile-switch-return': 'restore',
-      'hosted-here/oversize-413': 'restore',
-      'hosted-here/runtime-503': 'restore',
-      'remote-viewer/backend-restart': 'restore',
-      'remote-viewer/renderer-reload': 'restore',
-      'remote-viewer/lease-expiry': 'restore',
-      'remote-viewer/stale-generation': 'restore',
-      'remote-viewer/route-404': 'restore',
-      'remote-viewer/oversize-413': 'restore',
-      'remote-viewer/runtime-503': 'restore',
-      'multi-profile/profile-switch-return': 'restore',
-      'multi-profile/backend-restart': 'restore',
-      'multi-profile/renderer-reload': 'restore',
-      'multi-profile/lease-expiry': 'restore',
-      'multi-profile/stale-generation': 'restore',
-    },
   },
 ]
 

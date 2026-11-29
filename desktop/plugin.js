@@ -3532,6 +3532,18 @@ function installCompanionTransport(ctx, controller) {
       ...(exact ? { owner: {runtimeId:target.runtimeId,storedId:target.storedId,profile:target.profile,connection:target.connection} } : {}) }
   }
   const abandon = () => { clearTimeout(timer); timer = null; lease = null; route = null; pending.clear(); completed.clear(); acknowledgements.clear(); petVisible = false; update({ open: false, helper: false }) }
+  // A helper whose backend stopped answering outlives it until it gives up (native_helper: 5 s without a
+  // good /state), while a restarted backend no longer holds the install lock. No new helper launches
+  // before `orphanUntil`, or two pets show. `unreachable`: a pulse failed without an HTTP answer since
+  // the last success (the backend was gone, not just refusing this lease).
+  let orphanUntil = 0, unreachable = false
+  const ORPHAN_MS = 6000, RETRY_MS = 500
+  const pause = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
+  // The status of an answered request (`…Error: 409: {"detail":…}`), 0 when nothing answered.
+  const httpStatus = error => Number(/(?:^|\D)([1-5]\d\d):\s*\{/.exec(String(error?.message || error || ''))?.[1] || 0)
+  // A lease or install lock still held by an owner that is going away (a reload's old renderer, a
+  // switched-away profile's helper): it frees itself within LEASE_SECONDS, so a restore asks again.
+  const heldElsewhere = error => /already has an owner|Another local plugin process owns/i.test(String(error?.message || error || ''))
   // Teardown record (petTeardown*, module scope). Optional here: harnesses run this section alone.
   const teardown = (reason, detail, before) => { if (before && typeof petTeardownSave === 'function') petTeardownSave(reason, detail, before) }
   const snapshotNow = showing => typeof petTeardownSnapshot === 'function' ? petTeardownSnapshot(showing) : null
@@ -3580,6 +3592,7 @@ function installCompanionTransport(ctx, controller) {
       lastSuccess = Date.now()
       succeeded = true
       backingOff = false
+      unreachable = false
       sent.forEach(ack => acknowledgements.delete(ack.id))
       if (reply.userClosed === true) { void rest('release', current).catch(() => {}); userClosed(); return }
       update({ open: reply.helper === true && petVisible, helper: reply.helper === true })
@@ -3604,6 +3617,7 @@ function installCompanionTransport(ctx, controller) {
       }
     } catch (error) {
       if (lease === current && petUserClosed(error)) { userClosed(); return }
+      if (!httpStatus(error)) unreachable = true
       backingOff = true
       if (Date.now()-lastSuccess > 6000) {
         // Same route, lease gone (backend stall/restart or the helper died): record what was up, and
@@ -3646,7 +3660,24 @@ function installCompanionTransport(ctx, controller) {
     petVisible = launchWas
     if (lease) { update({ open: petCompanion.open === true && petVisible }); void pulse() }
   }
-  const launch = async (showPet = true, auto = false) => {
+  // A launch the install lock refused because another owner's helper is still going away: with a
+  // restore deadline, keep the fresh lease alive and ask again until then. null: superseded meanwhile.
+  const launchOn = async (current, retryUntil, stale) => {
+    for (;;) {
+      try { return await rest('launch', current) }
+      catch (error) {
+        if (!retryUntil || !heldElsewhere(error) || Date.now() + RETRY_MS > retryUntil) throw error
+        await pause(RETRY_MS)
+        if (disposed || lease !== current || stale() || !sameRoute()) return null
+        await rest('pulse', { ...current, state: presentation(), acks: [] })
+        lastSuccess = Date.now()
+        if (disposed || lease !== current || stale() || !sameRoute()) return null
+      }
+    }
+  }
+  // retryUntil (Restore pets only): until then a lease the broker no longer honours is replaced by a
+  // fresh claim, and a claim or launch refused by an owner that is going away is asked again.
+  const launch = async (showPet = true, auto = false, retryUntil = 0) => {
     if (disposed || launching) return
     if (!auto) petCompanion.userClosed = false  // an explicit pop-out or bot toggle reopens windows
     // The load-time probe can miss a backend that had not been spawned yet, so an explicit
@@ -3676,21 +3707,38 @@ function installCompanionTransport(ctx, controller) {
       if (lease) {
         if (!sameRoute()) throw new Error('The pop-out pet is bound to a different owner route')
         const current = lease
-        await rest('pulse', { ...current, state:presentation(), acks:[] })
+        let gone = null
+        try { await rest('pulse', { ...current, state:presentation(), acks:[] }) }
+        catch (error) { if (!retryUntil || petUserClosed(error)) throw error; gone = error }
         if (disposed || lease !== current || stale()) return
         if (!sameRoute()) { routeLost(); return }
-        if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
-        // Close can cancel a pending promotion while the existing bot helper stays up.
-        if (showPet && !petVisible) { void pulse(); return }
-        const reply = await rest('launch',current)
-        if (disposed || lease !== current || stale()) return
-        if (!sameRoute()) { routeLost(); return }
-        if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
-        update({ open: reply.running === true && petVisible, helper: reply.running === true })
-        if (reply.running === true) clearTeardown(false)  // the pets are back: nothing left to explain
-        else launchWhy = launchReason(reply)
-        void pulse()
-        return
+        if (gone) {
+          // Restore pets on a lease the broker no longer honours (backend restart, stale generation, a
+          // suspend past the lease): hand it back and claim afresh below, as a new pop-out would. A helper
+          // left on a backend that went away may still be up: the fresh launch waits for it to give up.
+          if (petCompanion.helper === true && (unreachable || !httpStatus(gone))) orphanUntil = Math.max(orphanUntil, lastSuccess + ORPHAN_MS)
+          const wanted = petVisible
+          abandon(); petVisible = wanted
+          void rest('release', current).catch(() => {})
+        } else {
+          if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+          // Close can cancel a pending promotion while the existing bot helper stays up.
+          if (showPet && !petVisible) { void pulse(); return }
+          const reply = await launchOn(current, retryUntil, stale)
+          if (disposed || lease !== current || stale()) return
+          if (!sameRoute()) { routeLost(); return }
+          if (!reply) return
+          if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+          update({ open: reply.running === true && petVisible, helper: reply.running === true })
+          if (reply.running === true) clearTeardown(false)  // the pets are back: nothing left to explain
+          else launchWhy = launchReason(reply)
+          void pulse()
+          return
+        }
+      }
+      if (Date.now() < orphanUntil) {
+        await pause(orphanUntil - Date.now())
+        if (disposed || stale()) return
       }
       const connection = petAtomGet(host.state.connectionId)
       const profile = petProfileKey(petAtomGet(host.state.profile))
@@ -3700,7 +3748,16 @@ function installCompanionTransport(ctx, controller) {
       if (showPet && !auto && !focused?.connectionId) throw new Error('The pop-out pet cannot resolve the focused chat owner — select a known local chat')
       if (showPet && !auto && (focused.connectionId !== connection || petProfileKey(focused.profile) !== profile)) throw new Error('The focused chat owner differs from the active backend — select its local backend first')
       route = { connection, profile }
-      const claimed = await rest('claim',route)
+      let claimed
+      for (;;) {
+        try { claimed = await rest('claim',route); break }
+        catch (error) {
+          if (stale() || disposed || !retryUntil || !heldElsewhere(error) || Date.now() + RETRY_MS > retryUntil) throw error
+          await pause(RETRY_MS)
+          if (stale() || disposed) return
+          if (!sameRoute()) throw error
+        }
+      }
       // Timed out while claiming: this lease is nobody's. Hand it back without touching a newer attempt.
       if (stale()) { void rest('release',claimed).catch(()=>{}); return }
       lease = claimed; claimedBy = mine
@@ -3711,9 +3768,10 @@ function installCompanionTransport(ctx, controller) {
       if (disposed || lease !== current || stale()) return
       if (!sameRoute()) { routeLost(); return }
       if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
-      const reply = await rest('launch',current)
+      const reply = await launchOn(current, retryUntil, stale)
       if (disposed || lease !== current || stale()) return
       if (!sameRoute()) { routeLost(); return }
+      if (!reply) return
       if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
       update({ open: reply.running === true && petVisible, helper: reply.running === true })
       if (reply.running === true) clearTeardown(false)
@@ -3772,11 +3830,14 @@ function installCompanionTransport(ctx, controller) {
       botTracker?.setEnabled(record.botsEnabled === true)
       window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
     }
-    // Without a record (e.g. after a reload): Pippa's pop-out, bots as they are configured now.
-    const showPet = !record || record.wantPopOut === true || !petBotsOnDesktop()
+    // Without a record (e.g. after a reload): Pippa's pop-out, bots as they are configured now. The
+    // palette's Pop out pet always asks for Pippa (attempt.pet), whatever the record says about her.
+    const showPet = attempt.pet === true || !record || record.wantPopOut === true || !petBotsOnDesktop()
     update({ error: '' })
-    attempt.hosted = connection !== 'local'; attempt.wantBefore = petCompanion.wantPopOut === true
-    const prior = epoch, started = launch(showPet, false)
+    attempt.hosted = connection !== 'local'; attempt.wantBefore = petCompanion.wantPopOut === true; attempt.showPet = showPet
+    // Leave a second for the launch itself before the restore's own timeout.
+    attempt.retryUntil = Date.now() + Math.max(0, restoreMs() - 1000)
+    const prior = epoch, started = launch(showPet, false, attempt.retryUntil)
     // A local launch numbers itself before its first await; one already in flight is not ours to abort.
     attempt.epoch = launching && epoch !== prior ? epoch : -1
     await started
@@ -3789,12 +3850,14 @@ function installCompanionTransport(ctx, controller) {
     if (petCompanion.helper === true && (!showPet || petCompanion.open === true)) return ''
     return launchWhy || petCompanion.error || 'The pop-out did not start'
   }
-  const restore = () => {
+  const restoreMs = () => typeof PET_RESTORE_MS === 'number' ? PET_RESTORE_MS : 10000
+  // pet: the palette's Pop out pet (Pippa's pop-out even when the record says she was closed).
+  const restore = ({ pet = false } = {}) => {
     if (disposed) return Promise.resolve(false)
     if (restoring) return restoring
     update({ restoring: true, restoreError: '' })
     let timeout = null
-    const attempt = { cancelled: false, epoch: -1, hosted: false, wantBefore: false }
+    const attempt = { cancelled: false, epoch: -1, hosted: false, wantBefore: false, pet: pet === true }
     const limit = new Promise(resolve => { timeout = setTimeout(() => {
       // Out of time: whatever is still in flight for this attempt may launch nothing and change nothing.
       attempt.cancelled = true
@@ -3807,7 +3870,7 @@ function installCompanionTransport(ctx, controller) {
         window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
       }
       resolve('Restoring timed out \u2014 try again')
-    }, typeof PET_RESTORE_MS === 'number' ? PET_RESTORE_MS : 10000) })
+    }, restoreMs()) })
     restoring = Promise.race([restoreOnce(attempt).catch(error => String(error?.message || error || 'Pop-out unavailable')), limit]).then(why => {
       clearTimeout(timeout)
       // The server's own words: `…Error: 401: {"detail":"Owner unavailable"}` reads "Owner unavailable (401)".
@@ -3819,8 +3882,9 @@ function installCompanionTransport(ctx, controller) {
     }).finally(() => { restoring = null })
     return restoring
   }
-  petCompanion.restore = restore
-  const popOut = () => petCompanion.hostWindows === true ? restore() : launch()
+  // The panel button calls restore() (bare: an event object must not read as options).
+  petCompanion.restore = () => restore()
+  const popOut = () => petCompanion.hostWindows === true ? restore({ pet: true }) : launch()
   ctx.register({ id:'pet-pop-out', area:sdk.PALETTE_AREA || 'commandPalette', data:{ id:'talk-desktop.pet-pop-out', label:'Talk Desktop: Pop out pet', keywords:['pet','companion','voice','pop out'], run:popOut } })
   ctx.register({ id:'pet-pop-in', area:sdk.PALETTE_AREA || 'commandPalette', data:{ id:'talk-desktop.pet-pop-in', label:'Talk Desktop: Close pop-out pet', run:close } })
   return () => { disposed = true; cancel(); const current=lease; if (current && sameRoute()) void rest('release',current).catch(()=>{}); abandon() }
@@ -4686,6 +4750,15 @@ function installHostedBots(ctx) {
   let leaseConn = '', up = false, lastError = ''
   // hostEpoch: bumped when a Restore pets attempt times out, so the pump still serving it goes stale.
   let hostEpoch = 0
+  // holding: a Restore pets attempt is running, so a lost lease's stand-down keeps the pop-out intent
+  // the restore just set (the restore claims afresh instead). lastOk / unreachable / orphanUntil: as
+  // in the local transport, a restore launches no new helper while one left on a vanished backend
+  // may live (a dropped tunnel to a live broker looks the same, so the background pump keeps its pace).
+  let holding = 0, lastOk = 0, unreachable = false, orphanUntil = 0
+  const ORPHAN_MS = HOST_POLL_MS + 6000, RETRY_MS = 500
+  const pause = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
+  const httpStatus = error => Number(/(?:^|\D)([1-5]\d\d):\s*\{/.exec(String(error?.message || error || ''))?.[1] || 0)
+  const heldElsewhere = why => /already has an owner|Another local plugin process owns/i.test(String(why || ''))
   // Teardown record (petTeardown*, module scope). Optional here: harnesses run this section alone.
   const teardownSnapshot = () => typeof petTeardownSnapshot === 'function' ? petTeardownSnapshot(petCompanion.wantPopOut === true) : null
   const teardown = (reason, detail, before) => { if (before && typeof petTeardownSave === 'function') petTeardownSave(reason, detail, before) }
@@ -4700,7 +4773,7 @@ function installHostedBots(ctx) {
   const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots())
   const closedByUser = error => /closed by the user/i.test(String(error?.message || error || ''))
   const forget = () => {
-    lease = null; leaseConn = ''; running = false; up = false; failures = 0; sheet.key = ''; sheet.id = ''
+    lease = null; leaseConn = ''; running = false; up = false; failures = 0; unreachable = false; sheet.key = ''; sheet.id = ''
     uploaded.clear(); images.clear(); rejected.clear(); acks.clear()
     for (const name of Object.keys(feed)) delete feed[name]
   }
@@ -4708,6 +4781,7 @@ function installHostedBots(ctx) {
   // hidden behind a window that does not exist.
   const standDown = () => {
     const had = petCompanion.wantPopOut === true || petCompanion.open === true
+    if (holding) return
     if (had) trace({ ev: 'stand-down' })
     const connection = petBotConnection()
     // Only a known remote route owns these switches; a local (or unresolved) route is the local
@@ -4721,6 +4795,7 @@ function installHostedBots(ctx) {
   // another connection is a route teardown. Either way the record keeps what was up before.
   const release = async (lost = '') => {
     const current = lease, wasUp = !!current && running, from = leaseConn
+    if (lost && wasUp && unreachable) orphanUntil = Math.max(orphanUntil, lastOk + ORPHAN_MS)
     const reason = !wasUp ? '' : lost || (from && petBotConnection() !== from ? 'route' : '')
     const before = reason ? teardownSnapshot() : null
     const detail = reason === 'route' ? routeName() : ''
@@ -4846,6 +4921,9 @@ function installHostedBots(ctx) {
       const connection = petBotConnection()
       if (!lease) {
         if (!connection || connection === 'local') return
+        // A helper left on a backend that went away may still be up: a Restore pets attempt claims
+        // once it has given up (the background re-claim keeps its old pace).
+        if (holding && Date.now() < orphanUntil) return
         lastError = ''
         try {
           const claimed = await petHostBridge('/companion/claim', { connection, profile: petProfileKey(petAtomGet(host.state.profile)), host: 'renderer' })
@@ -4881,6 +4959,7 @@ function installHostedBots(ctx) {
       } else if (petCompanion.error && wantPet === false) hostUpdate({ error: '' })
       const sent = [...acks.values()]
       const reply = await petHostBridge('/companion/pulse', { ...lease, state: presentation(spriteId), acks: sent })
+      lastOk = Date.now(); unreachable = false
       sent.forEach(ack => acks.delete(ack.id))
       if (reply?.userClosed === true) { await userClosed(); return }
       if (!running) {
@@ -4900,6 +4979,11 @@ function installHostedBots(ctx) {
           .catch(e => { running = false; lastError = String(e?.message || e).slice(0, 160); trace({ ev: 'launch-failed', why: String(e?.message || e).slice(0, 120) }) })
         // The attempt timed out while launching: take the windows down again, keep the record.
         if (late) { trace({ ev: 'launch-stale' }); await release(); return }
+      } else if (up && !stale() && spriteId && hostedPet() && petCompanion.open !== true) {
+        // The pet joined a helper that was already up for the bot windows (no new launch): the
+        // presentation just pulsed shows it, so the in-app pet hides now as after a launch.
+        clearTeardown(false)
+        hostUpdate({ open: true, error: '' })
       }
       let dispatched = false
       for (const command of (reply?.commands || []).slice(0, 16)) {
@@ -4912,6 +4996,7 @@ function installHostedBots(ctx) {
       failures = 0
     } catch (error) {
       if (closedByUser(error)) { await userClosed(); return }
+      if (lease && !httpStatus(error)) unreachable = true
       trace({ ev: 'pulse-failed', why: String(error?.message || error).slice(0, 140), n: failures + 1 })
       lastError = String(error?.message || error).slice(0, 160)
       if (++failures > 3) await release('lease-expired')
@@ -4928,22 +5013,54 @@ function installHostedBots(ctx) {
   }
   // Restore pets on a remote chat: the restore set the intent (wantPopOut, bot switch) and kicked a pump;
   // wait for that claim and launch and report what happened. '' means the windows are up.
+  // While it runs, a stand-down of a lost lease keeps the intent (holding); a lease whose pulse failed is
+  // handed back and claimed afresh once, and a claim refused by an owner that is going away (a reload's
+  // old renderer, a stale lease) is asked again until attempt.retryUntil.
   petCompanion.hostedRestore = async attempt => {
     if (disposed) return 'Pop-out unavailable'
-    if (pumping) await pumping
-    if (attempt?.cancelled) return 'Restoring timed out \u2014 try again'
-    // A launch that answered running:false keeps its lease; an explicit restore asks once more.
-    if (lease && running && !up) running = false
-    if (hostedHere() && !(lease && running)) await pump()
-    if (!hostedHere()) return lastError || 'Nothing to restore on this connection'
-    if (lease && up && (!hostedPet() || petCompanion.open === true)) return ''
-    return lastError || 'The pop-out did not start'
+    const wantPet = attempt?.showPet === true, until = Number(attempt?.retryUntil) || 0
+    const cancelled = () => attempt?.cancelled === true || disposed
+    holding++
+    try {
+      if (pumping) await pumping
+      for (let fresh = false; ;) {
+        if (cancelled()) return 'Restoring timed out \u2014 try again'
+        // The restore asked for the pop-out; a stand-down while it waited must not have taken it back.
+        if (wantPet && petCompanion.userClosed !== true) petCompanion.wantPopOut = true
+        if (!hostedHere()) return lastError || 'Nothing to restore on this connection'
+        // The pump in flight may already have brought the windows up: no second pump (each one can
+        // wait out a dropped tunnel's bot fetch, longer than the restore may take).
+        if (lease && up && failures === 0 && (!wantPet || petCompanion.open === true)) return ''
+        // A lease that stopped answering is gone: hand it back and claim afresh (once per restore).
+        if (lease && failures > 0 && !fresh) { fresh = true; await release('lease-expired'); continue }
+        // A launch that answered running:false keeps its lease; an explicit restore asks once more.
+        if (lease && running && !up) running = false
+        if (!lease && Date.now() < orphanUntil) {
+          if (!until || orphanUntil > until) return 'The previous pop-out is still closing \u2014 try again'
+          await pause(orphanUntil - Date.now()); continue
+        }
+        // The pump also shows the pet on a helper that is already up (no new launch).
+        await pump()
+        if (cancelled()) return 'Restoring timed out \u2014 try again'
+        if (lease && up && failures === 0 && (!wantPet || petCompanion.open === true)) return ''
+        if (lease && failures > 0 && !fresh) continue
+        if (!lease && heldElsewhere(lastError) && until && Date.now() + RETRY_MS <= until) { await pause(RETRY_MS); continue }
+        return lastError || 'The pop-out did not start'
+      }
+    } finally {
+      holding--
+      // Nothing came up: give the in-app pet back as the pump would have.
+      if (!holding && !lease) standDown()
+    }
   }
   // That restore timed out: the pump serving it goes stale, and the pop-out intent goes back to what it
   // was, so no later tick launches on its behalf. A newer pump (a retry) starts on the new epoch.
   petCompanion.hostedAbort = attempt => {
     hostEpoch++
     petCompanion.wantPopOut = attempt?.wantBefore === true
+    // The pump may have shown the pet on the running helper meanwhile: it goes again, so the in-app
+    // pet must not stay hidden behind it.
+    if (!petCompanion.wantPopOut && petCompanion.open === true) hostUpdate({ open: false })
     trace({ ev: 'restore-timeout' })
   }
   // A pump already in flight schedules the next one itself when it ends.

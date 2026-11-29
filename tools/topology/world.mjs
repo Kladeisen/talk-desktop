@@ -84,14 +84,17 @@ export function createWorld(topologyName, { storage = createStorage(), runtimeOk
       removeEventListener: (type, fn) => { r.listeners[type] = (r.listeners[type] || []).filter(f => f !== fn) },
       dispatchEvent: event => {
         if (r.dead) return true
-        // The panel's error line (petCompanion.error): log each change with its cause.
+        // The panel's error lines: petCompanion.error, and petCompanion.restoreError, which the Pets &
+        // voice panel renders as its own alert under the Restore pets button (data-talk-restore-error).
+        // Log each change with its cause.
         if (event.type === 'talk-desktop:companion') {
-          const error = String(r.scope?.__topology?.companion()?.error || '')
-          if (error !== (r.panelError || '')) {
-            r.panelError = error
-            const shown = world.panel.at(-1)
-            if (shown && shown.gen === gen && shown.until === null) shown.until = clock.now()
-            if (error) world.panel.push({ t: clock.now(), gen, cause: world.causes.getStore() ?? null, error, until: null })
+          for (const [field, key] of [['error', 'panelError'], ['restoreError', 'panelRestoreError']]) {
+            const error = String(r.scope?.__topology?.companion()?.[field] || '')
+            if (error === (r[key] || '')) continue
+            r[key] = error
+            const shown = world.panel.findLast(p => p.gen === gen && p.field === field)
+            if (shown && shown.until === null) shown.until = clock.now()
+            if (error) world.panel.push({ t: clock.now(), gen, field, cause: world.causes.getStore() ?? null, error, until: null })
           }
         }
         for (const fn of [...(r.listeners[event.type] || [])]) fn(event)
@@ -197,7 +200,9 @@ export function createWorld(topologyName, { storage = createStorage(), runtimeOk
   world.popOut = async () => {
     world.intent.pet = true; world.intent.userClosed = false
     world.opened.push(clock.now())
-    await world.renderer.run('pet-pop-out')
+    // A palette click does not block the user: wait for what settles without fake time passing, not
+    // for the whole attempt (a restore that waits out another owner's lease needs the clock to move).
+    void Promise.resolve(world.renderer.run('pet-pop-out')).catch(() => {})
     await clock.flush()
   }
   // Steady state for a cell: plugin loaded, pop-out open (and bot pets per topology).

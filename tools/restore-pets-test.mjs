@@ -30,6 +30,7 @@ function localBroker() {
 function hostBridge(log, { hostWindows = true, reason = '', lastTeardown = null, hang = false, claimFail = null, launchReply = { running: true, ready: true }, launchFail = null, control = {} } = {}) {
   let owner = null, n = 0
   return async request => {
+    if (control.dropOwner) { control.dropOwner = false; owner = null }  // a restarted backend / stale lease
     if (request.path.endsWith('/companion/claim') && control.claimGate) await control.claimGate
     if (request.path.endsWith('/companion/launch') && control.launchGate) await control.launchGate
     log.push({ path: request.path, body: request.body })
@@ -37,7 +38,8 @@ function hostBridge(log, { hostWindows = true, reason = '', lastTeardown = null,
       if (hang) return new Promise(() => {})
       return { desktopWindows: hostWindows, rendererHost: true, platform: 'linux', reason: hostWindows ? '' : reason, ...(lastTeardown ? { lastTeardown } : {}) }
     }
-    if (request.path.endsWith('/companion/claim')) { if (claimFail) throw Error(claimFail); owner = { token: 'h' + ++n, generation: 'hg' + n }; return { ...owner } }
+    // control.claimFail (when set, also to null) overrides claimFail: a refusal that ends mid-test.
+    if (request.path.endsWith('/companion/claim')) { const fail = control.claimFail !== undefined ? control.claimFail : claimFail; if (fail) throw Error(fail); owner = { token: 'h' + ++n, generation: 'hg' + n }; return { ...owner } }
     const auth = () => { if (!owner || request.body?.token !== owner.token) throw Error(OWNER_401) }
     if (request.path.endsWith('/companion/pulse')) { auth(); return { generation: owner.generation, commands: [], helper: true } }
     if (request.path.endsWith('/companion/launch')) { auth(); if (launchFail) throw Error(launchFail); return launchReply }
@@ -309,8 +311,12 @@ test('a remote chat whose hosted claim is refused (409) reports it and keeps the
   const h = await setup({ connection: 'remote-host', storage: new Map([['teardown.v1', routeRecord()]]), log,
     bridge: hostBridge(log, { claimFail: "Error invoking remote method 'hermes:api': Error: 409: {\"detail\":\"Companion already has an owner\"}" }) })
   try {
+    // A 409 from an owner that is going away is asked again until a second before the restore's own
+    // timeout (t_ab8ab88a); one that persists is reported then. 1.5 s leaves room for one retry.
+    h.run('PET_RESTORE_MS = 1500')
     await h.open()
-    await h.flush(() => h.restoreButton().click(), 200)
+    await h.flush(() => h.restoreButton().click(), 1300)
+    assert.ok(log.filter(c => c.path.endsWith('/companion/claim')).length >= 2, 'the refused claim was asked again')
     assert.equal(h.alert(), 'Companion already has an owner (409)')
     assert.equal(h.run('petCompanion.open'), false)
     assert.ok(h.record())
@@ -570,5 +576,116 @@ test('a broker note the user closed stays dismissed after a reload; a newer note
   try {
     await h.open()
     assert.equal(h.line(), 'Pop-out helper exited (' + hhmm(at + 60) + ')', 'a newer teardown is explained again')
+  } finally { await h.cleanup() }
+})
+
+// ── t_ab8ab88a: Restore pets after a lost lease, a reload or a restarted backend ──
+const OWNER_409 = "Error invoking remote method 'hermes:api': Error: 409: {\"detail\":\"Companion already has an owner\"}"
+const REFUSED = "Error invoking remote method 'hermes:api': Error: connect ECONNREFUSED 127.0.0.1:9119"
+const launches = h => h.calls.filter(c => c.path === '/companion/launch').length
+
+test('local: Restore pets on a lease the broker no longer honours claims afresh instead of failing on it', async () => {
+  const broker = localBroker()
+  const h = await setup({ broker })
+  try {
+    await h.botsOn()
+    await h.flush(() => h.run('petCompanion.toggle()'), 100)
+    assert.equal(h.run('petCompanion.open'), true)
+    // The backend restarted (or the generation went stale): the old token now answers 401.
+    broker.owner = null; broker.helper = false
+    const claims = h.claims()
+    await h.flush(() => h.run('petCompanion.restore()'), 300)
+    assert.equal(h.claims(), claims + 1, 'one fresh claim')
+    assert.equal(h.run('petCompanion.open'), true, 'the pets are back on the new lease')
+    assert.equal(h.alert(), '', 'no "Owner unavailable (401)"')
+  } finally { await h.cleanup() }
+})
+
+test('local: a claim refused by an owner that is going away (a reload\'s old renderer) is asked again', async () => {
+  const broker = localBroker()
+  broker.owner = { token: 'old', generation: 'g-old' }  // the reloaded renderer's lease, not expired yet
+  const h = await setup({ storage: new Map([['teardown.v1', routeRecord({ botsEnabled: false, bots: [] })]]), broker })
+  try {
+    await h.open()
+    await h.flush(() => h.restoreButton().click(), 700)
+    assert.equal(h.restoreButton().textContent, 'Restoring\u2026', 'still trying, no error yet')
+    assert.equal(h.alert(), '')
+    broker.owner = null  // the old lease expired
+    await h.flush(null, 700)
+    assert.equal(h.run('petCompanion.open'), true)
+    assert.equal(h.alert(), '')
+    assert.equal(h.record(), null)
+    assert.equal(launches(h), 1)
+  } finally { await h.cleanup() }
+})
+
+test('local: after a backend that stopped answering, Restore pets waits for its helper to give up before launching', async () => {
+  const broker = localBroker()
+  const h = await setup({ broker })
+  try {
+    await h.botsOn()
+    await h.flush(() => h.run('petCompanion.toggle()'), 100)
+    assert.equal(h.run('petCompanion.helper'), true)
+    // The backend is gone: nothing answers (no HTTP status), while its helper may still be up.
+    broker.pulseFail = REFUSED
+    await h.flush(null, 400)
+    broker.pulseFail = null; broker.owner = null; broker.helper = false  // a new backend, no lease
+    const before = launches(h)
+    await h.flush(() => { void h.run('petCompanion.restore()') }, 500)
+    assert.equal(launches(h), before, 'no second helper while the orphan may live')
+    assert.equal(h.run('petCompanion.restoring'), true)
+    await h.flush(null, 6500)
+    assert.equal(launches(h), before + 1, 'launched once the orphan has given up')
+    assert.equal(h.run('petCompanion.open'), true)
+    assert.equal(h.alert(), '')
+  } finally { await h.cleanup() }
+})
+
+test('hosted: a claim refused by an owner that is going away is asked again and the pop-out comes back', async () => {
+  const log = [], control = { claimFail: OWNER_409 }
+  const h = await setup({ connection: 'remote-host', storage: new Map([['teardown.v1', routeRecord({ botsEnabled: false, bots: [] })]]), log, bridge: hostBridge(log, { control }) })
+  try {
+    await h.open()
+    await h.flush(() => h.restoreButton().click(), 700)
+    assert.equal(h.alert(), '', 'no error while the old owner may still go away')
+    control.claimFail = null
+    await h.flush(null, 900)
+    assert.equal(h.run('petCompanion.open'), true)
+    assert.equal(h.alert(), '')
+    assert.equal(h.record(), null)
+  } finally { await h.cleanup() }
+})
+
+test('hosted: the palette\'s Pop out pet brings Pippa onto the running bot helper (no second launch), whatever the record says', async () => {
+  const log = []
+  // The record kept Pippa closed (the user's X) while the bot windows were up.
+  const storage = new Map([['teardown.v1', routeRecord({ wantPopOut: false, botsEnabled: true, placement: 'desktop' })], ['botPlacement.v1', 'desktop']])
+  const h = await setup({ connection: 'remote-host', storage, log, bridge: hostBridge(log) })
+  try {
+    await h.flush(() => { h.run('botTracker.setEnabled(true)'); h.w.dispatchEvent(new h.w.CustomEvent('talk-desktop:bots')) }, 300)
+    assert.equal(log.filter(c => c.path.endsWith('/companion/launch')).length, 1, 'the bot windows are up')
+    assert.equal(h.run('petCompanion.open'), false)
+    await h.flush(() => h.contributions.find(c => c.id === 'pet-pop-out').data.run(), 400)
+    assert.equal(h.run('petCompanion.wantPopOut'), true)
+    assert.equal(h.run('petCompanion.open'), true, 'Pippa joined the running helper')
+    assert.equal(log.filter(c => c.path.endsWith('/companion/launch')).length, 1, 'no second launch')
+    assert.equal(h.alert(), '')
+  } finally { await h.cleanup() }
+})
+
+test('hosted: Restore pets on a lease whose pulses fail hands it back and claims afresh, keeping the pop-out intent', async () => {
+  const log = [], control = {}
+  const h = await setup({ connection: 'remote-host', log, bridge: hostBridge(log, { control }) })
+  try {
+    await h.flush(() => h.contributions.find(c => c.id === 'pet-pop-out').data.run(), 300)
+    assert.equal(h.run('petCompanion.open'), true)
+    const claims = () => log.filter(c => c.path.endsWith('/companion/claim')).length, before = claims()
+    control.dropOwner = true  // the broker forgot the lease: the next pulse answers 401
+    await h.flush(null, 120)
+    await h.flush(() => h.run('petCompanion.restore()'), 400)
+    assert.equal(claims(), before + 1, 'a fresh hosted claim')
+    assert.equal(h.run('petCompanion.wantPopOut'), true, 'the stand-down of the old lease kept the intent')
+    assert.equal(h.run('petCompanion.open'), true)
+    assert.equal(h.alert(), '')
   } finally { await h.cleanup() }
 })
