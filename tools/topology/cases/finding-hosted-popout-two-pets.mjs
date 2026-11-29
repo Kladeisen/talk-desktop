@@ -10,7 +10,6 @@ export default {
   tests: [
     {
       name: 'remote-viewer: a pop-out after the bot windows are up hides the in-app pet',
-      todo: 'finding hosted-popout-two-pets: a hosted pop-out opened while bot windows already run never sets petCompanion.open (the pet shows twice)',
       async run() {
         const w = await createWorld('remote-viewer').boot()
         assert.equal(w.petShown(), true, 'the window shows the pet (precondition)')

@@ -75,6 +75,27 @@ export const KNOWN = [
     cells: Object.fromEntries(['local', 'multi-profile'].flatMap(t => ['profile-switch-return', 'fresh-chat']
       .map(e => [t + '/' + e, 'call mute chat bots reply']))),
   },
+  {
+    id: 'restore-after-lost-lease',
+    todo: 'finding restore-after-lost-lease (t_ab8ab88a): Restore pets after a lost lease, profile switch, reload or remote/hosted error does not bring the pop-out back (inv4) or shows no reason (inv1)',
+    cells: {
+      'local/profile-switch-return': 'restore',
+      'hosted-here/oversize-413': 'restore',
+      'hosted-here/runtime-503': 'restore',
+      'remote-viewer/backend-restart': 'restore',
+      'remote-viewer/renderer-reload': 'restore',
+      'remote-viewer/lease-expiry': 'restore',
+      'remote-viewer/stale-generation': 'restore',
+      'remote-viewer/route-404': 'restore',
+      'remote-viewer/oversize-413': 'restore',
+      'remote-viewer/runtime-503': 'restore',
+      'multi-profile/profile-switch-return': 'restore',
+      'multi-profile/backend-restart': 'restore',
+      'multi-profile/renderer-reload': 'restore',
+      'multi-profile/lease-expiry': 'restore',
+      'multi-profile/stale-generation': 'restore',
+    },
+  },
 ]
 
 // cell name -> combined todo text (a cell can fail for more than one finding).

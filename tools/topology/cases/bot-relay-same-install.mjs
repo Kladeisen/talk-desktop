@@ -43,7 +43,6 @@ export default {
     },
     {
       name: 'same-install: the popped-out pet is not also shown in the app',
-      todo: 'finding hosted-popout-two-pets (H1, t_4a7104a7): with bot windows up, the hosted launch never sets petCompanion.open; the pet shows twice',
       async run() {
         const w = await createWorld('same-install').boot()
         assert.equal(w.petShown(), true, 'the window shows the pet (precondition)')
