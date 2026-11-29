@@ -26,6 +26,8 @@ async function setup({ desktopWindows = true } = {}) {
   w.HTMLCanvasElement.prototype.getContext = () => ({ clearRect() {}, drawImage() {} })
   const atom = initial => { let value = initial; const listeners = new Set(); return { get: () => value, set: next => { value = next; for (const fn of listeners) fn(next) }, listen: fn => { listeners.add(fn); return () => listeners.delete(fn) } } }
   const state = { focusedSessionId: atom('chat-A'), focusedStoredSessionId: atom('stored-A'), focusedSessionProfile: atom('default'), focusedSessionOwner: atom({ connectionId: 'local', profile: 'default' }), busyBySession: atom({}), connectionId: atom('local'), profile: atom('default') }
+  // The pop-out gate probes THIS machine's backend over the app bridge; on a local route that is `rest`'s backend.
+  w.hermesDesktop = { api: async request => { if (request.path.endsWith('/companion/capabilities')) return { desktopWindows, platform: 'linux', reason: '' }; throw new Error('Desktop bridge unavailable') } }
   const host = { state, openSession: async () => {}, onEvent: () => () => {}, notify: () => {}, request: async method => method === 'pet.info.meta' ? { enabled: true, scale: 0.33 } : {} }
   // The broker: claim / pulse (hands out queued commands) / launch / release.
   const broker = { calls: [], pulses: [], commands: [], leases: 0, released: 0 }

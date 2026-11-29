@@ -27,7 +27,9 @@ async function setup({ store = {}, scale = 0.33, scaleReject = false, metaGate =
   const atom = initial => { let value = initial; const listeners = new Set(); return { get: () => value, set: next => { value = next; for (const fn of listeners) fn(next) }, listen: fn => { listeners.add(fn); return () => listeners.delete(fn) } } }
   const state = { focusedSessionId: atom(''), focusedStoredSessionId: atom(''), focusedSessionProfile: atom(''), focusedSessionOwner: atom(null), busyBySession: atom({}), connectionId: atom(connection), profile: atom(profile) }
   // The viewer's own backend, reached through the app bridge (never through ctx.rest).
-  if (hostCapabilities) w.hermesDesktop = { api: async request => request.path.endsWith('/companion/capabilities') ? hostCapabilities : {} }
+  // On a local route that backend is the active one, so by default it answers like `rest` below.
+  const bridgeCaps = hostCapabilities || (connection === 'local' ? { desktopWindows, platform: 'linux', reason: '' } : null)
+  if (bridgeCaps) w.hermesDesktop = { api: async request => request.path.endsWith('/companion/capabilities') ? bridgeCaps : {} }
   const info = { scale, enabled: true, slug: 'custom-pippa', pets: [{ slug: 'custom-pippa', installed: true }], gate: metaGate, rejectScale: scaleReject }, requests = []
   const events = new Map()
   const host = { state, openSession: async () => {}, onEvent: (type, fn) => { const handlers = events.get(type) || new Set(); events.set(type, handlers); handlers.add(fn); return () => handlers.delete(fn) }, notify: () => {},
@@ -734,7 +736,8 @@ test('a remote chat whose local backend cannot host keeps the pets inside Hermes
     try {
       await h.open()
       assert.equal(h.$('[data-select-item="desktop"]').disabled, true, 'no host lease means no desktop choice')
-      assert.match(h.$('[data-test-popover]').textContent, /need the local backend/)
+      // No bridge at all: the failed local probe leaves its reason, which the hint now shows.
+      assert.match(h.$('[data-test-popover]').textContent, hostCapabilities ? /need the local backend/ : /can't open on this machine: Local backend unavailable/)
     } finally { await h.cleanup() }
   }
 })

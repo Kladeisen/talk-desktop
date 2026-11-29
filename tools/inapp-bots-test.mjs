@@ -18,6 +18,13 @@ async function setup({ desktopWindows = false, store = {}, progress = null, rost
   w.HTMLCanvasElement.prototype.getContext = () => ({ clearRect() {}, drawImage() {} })
   const atom = initial => { let value = initial; const listeners = new Set(); return { get: () => value, set: next => { value = next; for (const fn of listeners) fn(next) }, listen: fn => { listeners.add(fn); return () => listeners.delete(fn) } } }
   const state = { focusedSessionId: atom(''), focusedStoredSessionId: atom(''), focusedSessionProfile: atom(''), focusedSessionOwner: atom(null), busyBySession: atom({}), connectionId: atom(connection), profile: atom('default') }
+  // The capability probe asks THIS machine's backend over the app bridge (connectionId 'local'), not ctx.rest.
+  // On a local route that is the same backend, so by default the bridge answers capabilities like `rest`
+  // and refuses everything else, as an absent bridge would.
+  if (!bridge && connection === 'local') bridge = async request => {
+    if (request.path.endsWith('/companion/capabilities')) return { desktopWindows, platform: desktopWindows ? 'linux' : 'win32', reason: '' }
+    throw new Error('Desktop bridge unavailable')
+  }
   if (bridge) w.hermesDesktop = { api: bridge }
   const opened = [], notes = [], calls = [], said = [], cleared = []
   const host = { state, openSession: async (id, options) => opened.push({ id, options }), onEvent: () => () => {}, notify: note => notes.push(note),
@@ -442,11 +449,12 @@ test('a sheet request that never answers does not hide the pet or wedge the loop
 })
 
 test('a load-time host probe miss is retried when the pop-out is asked for', async () => {
-  let calls = 0
+  // Every load-time probe (the in-app capability probe and probeHostWindows both ask) misses until the
+  // local backend is up; the explicit re-probe after that must find it.
+  let ready = false
   const bridge = async request => {
     if (request.path.endsWith('/companion/capabilities')) {
-      calls += 1
-      if (calls === 1) throw new Error('backend not ready')
+      if (!ready) throw new Error('backend not ready')
       return { desktopWindows: true, rendererHost: true }
     }
     return {}
@@ -454,6 +462,7 @@ test('a load-time host probe miss is retried when the pop-out is asked for', asy
   const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge })
   try {
     await h.settle(8)
+    ready = true
     assert.equal(h.run('petCompanion.hostWindows'), false, 'the first miss is not final')
     assert.equal(await h.run('probeHostWindows()'), true, 'asking again finds the backend')
     assert.equal(h.run('petCompanion.hostWindows'), true)
