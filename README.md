@@ -216,7 +216,7 @@ The desktop app discovers the desktop half from the plugin folder
 ## First run
 
 1. The mic button appears in the composer (next to the `+` row). Click to start a call.
-2. Open the gear ⚙ for settings: **Bot → Voice engine → Voice → Audio**.
+2. Open **🐾 Pets & voice** in the status bar for settings: **Pets → Bot pets → Voice → Audio → Account**.
 3. If this is a fresh machine: sign in to Codex first (`codex login`) or use the in-panel session flow.
 
 ## Discord (default profile)
@@ -252,8 +252,8 @@ separate pop-out and live voice are unchanged. Pet selection and roaming remain 
 
 First-run gotchas:
 
-- **No sign-in prompt?** The voice session needs a ChatGPT-plan Codex login. Open the mic
-  config (gear while the plugin is visible) → the auth card shows your sign-in state and a
+- **No sign-in prompt?** The voice session needs a ChatGPT-plan Codex login. Open
+  **🐾 Pets & voice** in the status bar → the Account section shows your sign-in state and a
   **Sign in** button: it opens `auth.openai.com/codex/device` with a code to type.
   Nothing to copy by hand from a terminal.
 - **`codex` not found in the dashboard logs?** The backend resolves `codex` from
