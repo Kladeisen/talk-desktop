@@ -1,0 +1,1749 @@
+{
+ "generator": "tools/gen-wv2-vtables.py",
+ "header": "build/native/include/WebView2.h",
+ "header_sha256": "4e47763725f507235e8a12f35b9f41d7e348586153414c39fc1e9108875c181f",
+ "interfaces": {
+  "ICoreWebView2": {
+   "iid": "76eceacb-0462-4d94-ac83-423a6793775e",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_Settings",
+     [
+      "ICoreWebView2Settings **"
+     ]
+    ],
+    [
+     "get_Source",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "Navigate",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "NavigateToString",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "add_NavigationStarting",
+     [
+      "ICoreWebView2NavigationStartingEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_NavigationStarting",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_ContentLoading",
+     [
+      "ICoreWebView2ContentLoadingEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ContentLoading",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_SourceChanged",
+     [
+      "ICoreWebView2SourceChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_SourceChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_HistoryChanged",
+     [
+      "ICoreWebView2HistoryChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_HistoryChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_NavigationCompleted",
+     [
+      "ICoreWebView2NavigationCompletedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_NavigationCompleted",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_FrameNavigationStarting",
+     [
+      "ICoreWebView2NavigationStartingEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_FrameNavigationStarting",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_FrameNavigationCompleted",
+     [
+      "ICoreWebView2NavigationCompletedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_FrameNavigationCompleted",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_ScriptDialogOpening",
+     [
+      "ICoreWebView2ScriptDialogOpeningEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ScriptDialogOpening",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_PermissionRequested",
+     [
+      "ICoreWebView2PermissionRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_PermissionRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_ProcessFailed",
+     [
+      "ICoreWebView2ProcessFailedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ProcessFailed",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "AddScriptToExecuteOnDocumentCreated",
+     [
+      "LPCWSTR",
+      "ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler *"
+     ]
+    ],
+    [
+     "RemoveScriptToExecuteOnDocumentCreated",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "ExecuteScript",
+     [
+      "LPCWSTR",
+      "ICoreWebView2ExecuteScriptCompletedHandler *"
+     ]
+    ],
+    [
+     "CapturePreview",
+     [
+      "COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT",
+      "IStream *",
+      "ICoreWebView2CapturePreviewCompletedHandler *"
+     ]
+    ],
+    [
+     "Reload",
+     []
+    ],
+    [
+     "PostWebMessageAsJson",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "PostWebMessageAsString",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "add_WebMessageReceived",
+     [
+      "ICoreWebView2WebMessageReceivedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_WebMessageReceived",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "CallDevToolsProtocolMethod",
+     [
+      "LPCWSTR",
+      "LPCWSTR",
+      "ICoreWebView2CallDevToolsProtocolMethodCompletedHandler *"
+     ]
+    ],
+    [
+     "get_BrowserProcessId",
+     [
+      "UINT32 *"
+     ]
+    ],
+    [
+     "get_CanGoBack",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "get_CanGoForward",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "GoBack",
+     []
+    ],
+    [
+     "GoForward",
+     []
+    ],
+    [
+     "GetDevToolsProtocolEventReceiver",
+     [
+      "LPCWSTR",
+      "ICoreWebView2DevToolsProtocolEventReceiver **"
+     ]
+    ],
+    [
+     "Stop",
+     []
+    ],
+    [
+     "add_NewWindowRequested",
+     [
+      "ICoreWebView2NewWindowRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_NewWindowRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_DocumentTitleChanged",
+     [
+      "ICoreWebView2DocumentTitleChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_DocumentTitleChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "get_DocumentTitle",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "AddHostObjectToScript",
+     [
+      "LPCWSTR",
+      "VARIANT *"
+     ]
+    ],
+    [
+     "RemoveHostObjectFromScript",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "OpenDevToolsWindow",
+     []
+    ],
+    [
+     "add_ContainsFullScreenElementChanged",
+     [
+      "ICoreWebView2ContainsFullScreenElementChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ContainsFullScreenElementChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "get_ContainsFullScreenElement",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "add_WebResourceRequested",
+     [
+      "ICoreWebView2WebResourceRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_WebResourceRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "AddWebResourceRequestedFilter",
+     [
+      "const LPCWSTR",
+      "const COREWEBVIEW2_WEB_RESOURCE_CONTEXT"
+     ]
+    ],
+    [
+     "RemoveWebResourceRequestedFilter",
+     [
+      "const LPCWSTR",
+      "const COREWEBVIEW2_WEB_RESOURCE_CONTEXT"
+     ]
+    ],
+    [
+     "add_WindowCloseRequested",
+     [
+      "ICoreWebView2WindowCloseRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_WindowCloseRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2Controller": {
+   "iid": "4d00c0d1-9434-4eb6-8078-8697a560334f",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_IsVisible",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsVisible",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_Bounds",
+     [
+      "RECT *"
+     ]
+    ],
+    [
+     "put_Bounds",
+     [
+      "RECT"
+     ]
+    ],
+    [
+     "get_ZoomFactor",
+     [
+      "double *"
+     ]
+    ],
+    [
+     "put_ZoomFactor",
+     [
+      "double"
+     ]
+    ],
+    [
+     "add_ZoomFactorChanged",
+     [
+      "ICoreWebView2ZoomFactorChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ZoomFactorChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "SetBoundsAndZoomFactor",
+     [
+      "RECT",
+      "double"
+     ]
+    ],
+    [
+     "MoveFocus",
+     [
+      "COREWEBVIEW2_MOVE_FOCUS_REASON"
+     ]
+    ],
+    [
+     "add_MoveFocusRequested",
+     [
+      "ICoreWebView2MoveFocusRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_MoveFocusRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_GotFocus",
+     [
+      "ICoreWebView2FocusChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_GotFocus",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_LostFocus",
+     [
+      "ICoreWebView2FocusChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_LostFocus",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_AcceleratorKeyPressed",
+     [
+      "ICoreWebView2AcceleratorKeyPressedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_AcceleratorKeyPressed",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "get_ParentWindow",
+     [
+      "HWND *"
+     ]
+    ],
+    [
+     "put_ParentWindow",
+     [
+      "HWND"
+     ]
+    ],
+    [
+     "NotifyParentWindowPositionChanged",
+     []
+    ],
+    [
+     "Close",
+     []
+    ],
+    [
+     "get_CoreWebView2",
+     [
+      "ICoreWebView2 **"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2Controller2": {
+   "iid": "c979903e-d4ca-4228-92eb-47ee3fa96eab",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_IsVisible",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsVisible",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_Bounds",
+     [
+      "RECT *"
+     ]
+    ],
+    [
+     "put_Bounds",
+     [
+      "RECT"
+     ]
+    ],
+    [
+     "get_ZoomFactor",
+     [
+      "double *"
+     ]
+    ],
+    [
+     "put_ZoomFactor",
+     [
+      "double"
+     ]
+    ],
+    [
+     "add_ZoomFactorChanged",
+     [
+      "ICoreWebView2ZoomFactorChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ZoomFactorChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "SetBoundsAndZoomFactor",
+     [
+      "RECT",
+      "double"
+     ]
+    ],
+    [
+     "MoveFocus",
+     [
+      "COREWEBVIEW2_MOVE_FOCUS_REASON"
+     ]
+    ],
+    [
+     "add_MoveFocusRequested",
+     [
+      "ICoreWebView2MoveFocusRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_MoveFocusRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_GotFocus",
+     [
+      "ICoreWebView2FocusChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_GotFocus",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_LostFocus",
+     [
+      "ICoreWebView2FocusChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_LostFocus",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_AcceleratorKeyPressed",
+     [
+      "ICoreWebView2AcceleratorKeyPressedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_AcceleratorKeyPressed",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "get_ParentWindow",
+     [
+      "HWND *"
+     ]
+    ],
+    [
+     "put_ParentWindow",
+     [
+      "HWND"
+     ]
+    ],
+    [
+     "NotifyParentWindowPositionChanged",
+     []
+    ],
+    [
+     "Close",
+     []
+    ],
+    [
+     "get_CoreWebView2",
+     [
+      "ICoreWebView2 **"
+     ]
+    ],
+    [
+     "get_DefaultBackgroundColor",
+     [
+      "COREWEBVIEW2_COLOR *"
+     ]
+    ],
+    [
+     "put_DefaultBackgroundColor",
+     [
+      "COREWEBVIEW2_COLOR"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2Controller3": {
+   "iid": "f9614724-5d2b-41dc-aef7-73d62b51543b",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_IsVisible",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsVisible",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_Bounds",
+     [
+      "RECT *"
+     ]
+    ],
+    [
+     "put_Bounds",
+     [
+      "RECT"
+     ]
+    ],
+    [
+     "get_ZoomFactor",
+     [
+      "double *"
+     ]
+    ],
+    [
+     "put_ZoomFactor",
+     [
+      "double"
+     ]
+    ],
+    [
+     "add_ZoomFactorChanged",
+     [
+      "ICoreWebView2ZoomFactorChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_ZoomFactorChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "SetBoundsAndZoomFactor",
+     [
+      "RECT",
+      "double"
+     ]
+    ],
+    [
+     "MoveFocus",
+     [
+      "COREWEBVIEW2_MOVE_FOCUS_REASON"
+     ]
+    ],
+    [
+     "add_MoveFocusRequested",
+     [
+      "ICoreWebView2MoveFocusRequestedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_MoveFocusRequested",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_GotFocus",
+     [
+      "ICoreWebView2FocusChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_GotFocus",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_LostFocus",
+     [
+      "ICoreWebView2FocusChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_LostFocus",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "add_AcceleratorKeyPressed",
+     [
+      "ICoreWebView2AcceleratorKeyPressedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_AcceleratorKeyPressed",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "get_ParentWindow",
+     [
+      "HWND *"
+     ]
+    ],
+    [
+     "put_ParentWindow",
+     [
+      "HWND"
+     ]
+    ],
+    [
+     "NotifyParentWindowPositionChanged",
+     []
+    ],
+    [
+     "Close",
+     []
+    ],
+    [
+     "get_CoreWebView2",
+     [
+      "ICoreWebView2 **"
+     ]
+    ],
+    [
+     "get_DefaultBackgroundColor",
+     [
+      "COREWEBVIEW2_COLOR *"
+     ]
+    ],
+    [
+     "put_DefaultBackgroundColor",
+     [
+      "COREWEBVIEW2_COLOR"
+     ]
+    ],
+    [
+     "get_RasterizationScale",
+     [
+      "double *"
+     ]
+    ],
+    [
+     "put_RasterizationScale",
+     [
+      "double"
+     ]
+    ],
+    [
+     "get_ShouldDetectMonitorScaleChanges",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_ShouldDetectMonitorScaleChanges",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "add_RasterizationScaleChanged",
+     [
+      "ICoreWebView2RasterizationScaleChangedEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_RasterizationScaleChanged",
+     [
+      "EventRegistrationToken"
+     ]
+    ],
+    [
+     "get_BoundsMode",
+     [
+      "COREWEBVIEW2_BOUNDS_MODE *"
+     ]
+    ],
+    [
+     "put_BoundsMode",
+     [
+      "COREWEBVIEW2_BOUNDS_MODE"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler": {
+   "iid": "6c4819f3-c9b7-4260-8127-c9f5bde7f68c",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "HRESULT",
+      "ICoreWebView2Controller *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler": {
+   "iid": "4e8a3389-c9d8-4bd2-b6b5-124fee6cc14d",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "HRESULT",
+      "ICoreWebView2Environment *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2Environment": {
+   "iid": "b96d755e-0319-4e92-a296-23436f46a1fc",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "CreateCoreWebView2Controller",
+     [
+      "HWND",
+      "ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *"
+     ]
+    ],
+    [
+     "CreateWebResourceResponse",
+     [
+      "IStream *",
+      "int",
+      "LPCWSTR",
+      "LPCWSTR",
+      "ICoreWebView2WebResourceResponse **"
+     ]
+    ],
+    [
+     "get_BrowserVersionString",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "add_NewBrowserVersionAvailable",
+     [
+      "ICoreWebView2NewBrowserVersionAvailableEventHandler *",
+      "EventRegistrationToken *"
+     ]
+    ],
+    [
+     "remove_NewBrowserVersionAvailable",
+     [
+      "EventRegistrationToken"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2ExecuteScriptCompletedHandler": {
+   "iid": "49511172-cc67-4bca-9923-137112f4c4cc",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "HRESULT",
+      "LPCWSTR"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2NavigationStartingEventArgs": {
+   "iid": "5b495469-e119-438a-9b18-7604f25f2e49",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_Uri",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "get_IsUserInitiated",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "get_IsRedirected",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "get_RequestHeaders",
+     [
+      "ICoreWebView2HttpRequestHeaders **"
+     ]
+    ],
+    [
+     "get_Cancel",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_Cancel",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_NavigationId",
+     [
+      "UINT64 *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2NavigationStartingEventHandler": {
+   "iid": "9adbe429-f36d-432b-9ddc-f8881fbd76e3",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "ICoreWebView2 *",
+      "ICoreWebView2NavigationStartingEventArgs *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2NewWindowRequestedEventArgs": {
+   "iid": "34acb11c-fc37-4418-9132-f9c21d1eafb9",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_Uri",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "put_NewWindow",
+     [
+      "ICoreWebView2 *"
+     ]
+    ],
+    [
+     "get_NewWindow",
+     [
+      "ICoreWebView2 **"
+     ]
+    ],
+    [
+     "put_Handled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_Handled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "get_IsUserInitiated",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "GetDeferral",
+     [
+      "ICoreWebView2Deferral **"
+     ]
+    ],
+    [
+     "get_WindowFeatures",
+     [
+      "ICoreWebView2WindowFeatures **"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2NewWindowRequestedEventHandler": {
+   "iid": "d4c185fe-c81c-4989-97af-2d3fa7ab5651",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "ICoreWebView2 *",
+      "ICoreWebView2NewWindowRequestedEventArgs *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2PermissionRequestedEventArgs": {
+   "iid": "973ae2ef-ff18-4894-8fb2-3c758f046810",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_Uri",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "get_PermissionKind",
+     [
+      "COREWEBVIEW2_PERMISSION_KIND *"
+     ]
+    ],
+    [
+     "get_IsUserInitiated",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "get_State",
+     [
+      "COREWEBVIEW2_PERMISSION_STATE *"
+     ]
+    ],
+    [
+     "put_State",
+     [
+      "COREWEBVIEW2_PERMISSION_STATE"
+     ]
+    ],
+    [
+     "GetDeferral",
+     [
+      "ICoreWebView2Deferral **"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2PermissionRequestedEventHandler": {
+   "iid": "15e1c6a3-c72a-4df3-91d7-d097fbec6bfd",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "ICoreWebView2 *",
+      "ICoreWebView2PermissionRequestedEventArgs *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2RasterizationScaleChangedEventHandler": {
+   "iid": "9c98c8b1-ac53-427e-a345-3049b5524bbe",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "ICoreWebView2Controller *",
+      "IUnknown *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2Settings": {
+   "iid": "e562e4f0-d7fa-43ac-8d71-c05150499f00",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_IsScriptEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsScriptEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsWebMessageEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsWebMessageEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreDefaultScriptDialogsEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreDefaultScriptDialogsEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsStatusBarEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsStatusBarEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreDevToolsEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreDevToolsEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreDefaultContextMenusEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreDefaultContextMenusEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreHostObjectsAllowed",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreHostObjectsAllowed",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsZoomControlEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsZoomControlEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsBuiltInErrorPageEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsBuiltInErrorPageEnabled",
+     [
+      "BOOL"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2Settings3": {
+   "iid": "fdb5ab74-af33-4854-84f0-0a631deb5eba",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_IsScriptEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsScriptEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsWebMessageEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsWebMessageEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreDefaultScriptDialogsEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreDefaultScriptDialogsEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsStatusBarEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsStatusBarEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreDevToolsEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreDevToolsEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreDefaultContextMenusEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreDefaultContextMenusEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_AreHostObjectsAllowed",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreHostObjectsAllowed",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsZoomControlEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsZoomControlEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_IsBuiltInErrorPageEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_IsBuiltInErrorPageEnabled",
+     [
+      "BOOL"
+     ]
+    ],
+    [
+     "get_UserAgent",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "put_UserAgent",
+     [
+      "LPCWSTR"
+     ]
+    ],
+    [
+     "get_AreBrowserAcceleratorKeysEnabled",
+     [
+      "BOOL *"
+     ]
+    ],
+    [
+     "put_AreBrowserAcceleratorKeysEnabled",
+     [
+      "BOOL"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2WebMessageReceivedEventArgs": {
+   "iid": "0f99a40c-e962-4207-9e92-e3d542eff849",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "get_Source",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "get_WebMessageAsJson",
+     [
+      "LPWSTR *"
+     ]
+    ],
+    [
+     "TryGetWebMessageAsString",
+     [
+      "LPWSTR *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2WebMessageReceivedEventHandler": {
+   "iid": "57213f19-00e6-49fa-8e07-898ea01ecbd2",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "ICoreWebView2 *",
+      "ICoreWebView2WebMessageReceivedEventArgs *"
+     ]
+    ]
+   ]
+  },
+  "ICoreWebView2ZoomFactorChangedEventHandler": {
+   "iid": "b52d71d6-c4df-4543-a90c-64a3e60f38cb",
+   "methods": [
+    [
+     "QueryInterface",
+     [
+      "REFIID",
+      "void **"
+     ]
+    ],
+    [
+     "AddRef",
+     []
+    ],
+    [
+     "Release",
+     []
+    ],
+    [
+     "Invoke",
+     [
+      "ICoreWebView2Controller *",
+      "IUnknown *"
+     ]
+    ]
+   ]
+  }
+ },
+ "package": "Microsoft.Web.WebView2",
+ "version": "1.0.4370.26"
+}
