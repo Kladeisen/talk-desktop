@@ -440,10 +440,9 @@ def test_check_on_linux_says_not_windows(monkeypatch):
     assert code == 1 and out.startswith('Not Windows')
 
 
-def test_helper_without_check_exits_2_window_host_not_built(capsys):
-    assert helper.main([]) == helper.NOT_BUILT == 2
-    assert 'window host not built yet' in capsys.readouterr().err
-    assert helper.main(['--other']) == 2
+def test_helper_with_unknown_arguments_exits_2(capsys):
+    assert helper.main(['--other']) == helper.NOT_BUILT == 2
+    assert 'unknown arguments' in capsys.readouterr().err
 
 
 def test_helper_runs_isolated_as_the_broker_starts_it():
@@ -451,8 +450,8 @@ def test_helper_runs_isolated_as_the_broker_starts_it():
     check = subprocess.run([sys.executable, '-I', str(WIN/'helper.py'), '--check'], capture_output=True, text=True, timeout=30)
     assert check.returncode == 1 and check.stdout.count('\n') == 1, (check.stdout, check.stderr)
     assert 'Traceback' not in check.stderr
-    bare = subprocess.run([sys.executable, '-I', str(WIN/'helper.py')], capture_output=True, text=True, timeout=30)
-    assert bare.returncode == 2 and 'window host not built yet' in bare.stderr
+    bare = subprocess.run([sys.executable, '-I', str(WIN/'helper.py')], input='', capture_output=True, text=True, timeout=30)
+    assert bare.returncode == 1 and 'Invalid private bootstrap' in bare.stderr and 'Traceback' not in bare.stderr
 
 
 def test_browser_version_none_without_a_runtime(windows):

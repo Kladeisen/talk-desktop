@@ -80,7 +80,8 @@ def ssh_session():
 
 WINDOWS_NO_WEBVIEW2 = 'Missing Windows runtime: Microsoft Edge WebView2 Runtime'
 # Copied from the parent only if set; everything else (other WEBVIEW2_*, PYTHON*, SSH_*) stays out.
-WINDOWS_ENV_ALLOWED = ('SYSTEMROOT', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'TEMP', 'TMP', 'USERNAME')
+# TALK_DESKTOP_WIN_HITTEST=poll selects the helper's polled click-through instead of a window region.
+WINDOWS_ENV_ALLOWED = ('SYSTEMROOT', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'TEMP', 'TMP', 'USERNAME', 'TALK_DESKTOP_WIN_HITTEST')
 WINDOWS_ARCH = {'AMD64': 'x64', 'ARM64': 'arm64'}
 
 
