@@ -129,7 +129,7 @@ class World:
         fake.Popen = self.popen
         monkeypatch.setattr(self.module, 'subprocess', fake)
         if runtime:
-            monkeypatch.setattr(self.broker, 'runtime', lambda: {'WAYLAND_DISPLAY': 'wayland-test'})
+            monkeypatch.setattr(self.broker, 'helper_probe', lambda: {'argv': ['helper'], 'env': {'WAYLAND_DISPLAY': 'wayland-test'}, 'runtime': 'GTK3/WebKit2/native Wayland'})  # launch() probes via helper_probe (W1)
         app = FastAPI()
         self.router = self.module.make_router(self.broker)
         app.include_router(self.router)
