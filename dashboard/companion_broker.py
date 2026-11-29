@@ -120,6 +120,10 @@ class Broker:
         self.closed = threading.Event()
         # Token of the lease whose pop-out the user closed from the window itself (helper /closed).
         self.closed_by_user = None
+        # The last time the pets went away without the owner asking (lease expiry, helper exit):
+        # read-only on /companion/capabilities, so a renderer that slept through it can still say why.
+        self.last_teardown = None
+        self.wall = time.time
         atexit.register(self.close)
 
     def fail(self, code, message):
@@ -206,7 +210,29 @@ class Broker:
 
     def expire(self):
         if self.owner and self.clock() - self.owner['pulse'] > LEASE_SECONDS:
+            # The user's own X (exit code 3 or a /closed notice) wins over the lapsed lease: no explanation.
+            if not self.user_close_known():
+                self.note_teardown('lease-expired')
             self.close()
+
+    def user_close_known(self):
+        """True when the current lease's pop-out was closed by the user from its own window."""
+        if not self.owner:
+            return False
+        if self.closed_by_user == self.owner['token']:
+            return True
+        return bool(self.child and self.child.poll() == USER_CLOSE_EXIT)
+
+    def note_teardown(self, reason):
+        """Remember an unasked teardown of the current lease (never a user close)."""
+        owner = self.owner or {}
+        self.last_teardown = {'at': int(self.wall()), 'reason': reason,
+                              'connection': owner.get('connection') or '', 'profile': owner.get('profile') or ''}
+
+    def teardown_info(self):
+        """Copy of the last unasked teardown, or None; a caller can never change the broker's own."""
+        with self.lock:
+            return dict(self.last_teardown) if self.last_teardown else None
 
     def claim(self, data):
         with self.lock:
@@ -770,6 +796,7 @@ class Broker:
                 if not self.ready.wait(5) or self.child.poll() is not None:
                     self.fail(503,'The pop-out pet failed to initialize its view')
                 self.owner['pulse']=self.clock()
+                self.last_teardown=None  # the pets are up again: the old explanation is moot
                 threading.Thread(target=self.watch,args=(self.owner['generation'],),daemon=True).start()
                 return {'running':True,'ready':True,'runtime':'GTK3/WebKit2/native Wayland'}
             except Exception:
@@ -782,6 +809,9 @@ class Broker:
                     return
                 self.expire()
                 if self.child and self.child.poll() is not None:
+                    # Not the user's own X (exit code 3 or a /closed notice): say the helper went away.
+                    if not self.user_close_known():
+                        self.note_teardown('helper-exited')
                     self.close();return
 
     def close(self):
@@ -839,7 +869,9 @@ def make_router(broker):
     @router.post('/companion/capabilities')
     async def capabilities(request:Request):
         await body(request)
-        return broker.capabilities()
+        # The last unasked teardown rides along read-only, so the Pets panel can explain it.
+        teardown=broker.teardown_info()
+        return {**broker.capabilities(), **({'lastTeardown':teardown} if teardown else {})}
     @router.post('/companion/bots')
     async def inapp_bots(request:Request):
         # Bot pets inside the Hermes window: same data the desktop helper gets, no lease needed.
@@ -868,6 +900,7 @@ def make_router(broker):
         data=await body(request)
         with broker.lock:
             broker.authenticate(data);broker.close()
+            broker.last_teardown=None  # the owner ended this lease itself
             # A user close recorded before the helper was reaped: the owner must not relaunch it.
             closed=bool(broker.closed_by_user) and secrets.compare_digest(str(data.get('token','')),broker.closed_by_user)
         return {'released':True,**({'userClosed':True} if closed else {})}
