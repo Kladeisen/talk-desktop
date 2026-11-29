@@ -5,8 +5,8 @@ import {createRequire} from 'node:module'
 import vm from 'node:vm'
 const require=createRequire(`${process.env.TALK_TEST_DEPS}/../package.json`)
 const React=require('react'), {jsx,jsxs}=require('react/jsx-runtime'), {JSDOM}=require('jsdom')
-const boot=JSON.parse(readFileSync(process.env.PET_VERIFY_BOOTSTRAP,'utf8'))
-const dom=new JSDOM('<body><div id="fixture-root"></div></body>',{url:'https://pet-verifier.test',pretendToBeVisual:true}), w=dom.window
+const boot=JSON.parse(readFileSync(process.env.PIPPA_VERIFY_BOOTSTRAP,'utf8'))
+const dom=new JSDOM('<body><div id="fixture-root"></div></body>',{url:'https://pippa-verifier.test',pretendToBeVisual:true}), w=dom.window
 Object.assign(globalThis,{window:w,document:w.document});const {createRoot}=require('react-dom/client');const {createPortal}=require('react-dom');
 const DialogContext=React.createContext(false);const dialogSdk={Dialog:({open,children})=>jsx(DialogContext.Provider,{value:open,children}),DialogContent:({children,...props})=>React.useContext(DialogContext)?createPortal(jsx('section',{role:'dialog',...props,children}),w.document.body):null,DialogTitle:({children})=>jsx('h2',{children}),Button:({children,onClick})=>jsx('button',{onClick,children})};
 let captures=0,starts=0,closes=0
@@ -34,10 +34,10 @@ vm.runInContext(`startLive=async()=>{
  return {setMuted:desired=>ctl.setMuted(desired),close:()=>{window.fixtureCloses=(window.fixtureCloses||0)+1;bus.set({live:false,stage:'idle'})}}
 }`,context)
 await vm.runInContext('liveController.action({action:"start"})',context)
-await contributions.find(c=>c.id==='pet-pop-out').data.run()
+await contributions.find(c=>c.id==='pippa-pop-out').data.run()
 console.log('FIXTURE native helper launched; no microphone/provider')
 const receipt=()=>({fixture:true,transcriptMounted:!!w.document.querySelector('[data-talk-companion-transcript]'),captures,starts:w.fixtureStarts||0,closes:w.fixtureCloses||0,trackEnabled:track.enabled,videoEnabled:video.enabled,opened,snapshot:vm.runInContext('liveController.snapshot()',context)})
-const timer=setInterval(()=>writeFileSync(process.env.PET_VERIFY_RECEIPT,JSON.stringify(receipt(),null,2)),300)
-await new Promise(resolve=>setTimeout(resolve,Number(process.env.PET_VERIFY_DURATION_MS || 100000)))
-clearInterval(timer);ui.unmount();disposers.forEach(fn=>fn());writeFileSync(process.env.PET_VERIFY_RECEIPT,JSON.stringify(receipt(),null,2));w.close()
+const timer=setInterval(()=>writeFileSync(process.env.PIPPA_VERIFY_RECEIPT,JSON.stringify(receipt(),null,2)),300)
+await new Promise(resolve=>setTimeout(resolve,Number(process.env.PIPPA_VERIFY_DURATION_MS || 100000)))
+clearInterval(timer);ui.unmount();disposers.forEach(fn=>fn());writeFileSync(process.env.PIPPA_VERIFY_RECEIPT,JSON.stringify(receipt(),null,2));w.close()
 console.log('FIXTURE verification owner disposed; child lease released')

@@ -17,9 +17,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test deps
-        # Backend half runs on the Hermes dashboard's own stack; aiortc/av cover the optional
-        # Discord live-voice lane. 4 tests fail at this snapshot - see README "Tests".
-        run: pip install pytest fastapi httpx pillow PyYAML 'aiortc>=1.15,<2'
+        run: pip install pytest fastapi
       - name: Tests
         run: python -m pytest -q
       - name: Compile backend

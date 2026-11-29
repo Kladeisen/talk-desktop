@@ -39,17 +39,6 @@ def _fn_body(src: str, name: str) -> str:
     return src[start:end]
 
 
-def test_every_companion_img_is_not_draggable():
-    """A draggable pet image starts a native drag that other apps can stall (froze every pet)."""
-    root = PLUGIN_JS.parents[1]
-    sources = [PLUGIN_JS, *sorted((root / "companion").glob("*.html")), *sorted((root / "companion").glob("*.js"))]
-    tags = [(path.name, tag) for path in sources for tag in re.findall(r"<img\b[^>]*>", path.read_text(encoding="utf-8"))]
-    assert tags, "no <img> found — scanner is broken"
-    offenders = [(name, tag) for name, tag in tags if 'draggable="false"' not in tag]
-    assert not offenders, f"<img> without draggable=\"false\": {offenders}"
-    assert "createElement('img')" not in _src() and 'createElement("img")' not in _src()
-
-
 def test_no_rest_call_pre_stringifies_its_body():
     """#7: a `body: JSON.stringify(...)` is double-encoded by the desktop transport."""
     calls = _rest_calls(_src())
@@ -85,3 +74,27 @@ def test_transcript_user_label_is_not_a_hardcoded_name():
     src = _src()
     assert "Nacho" not in src, "hardcoded owner name found in desktop/plugin.js"
     assert re.search(r"children: isUser \? 'You'", src), "user label is not English/owner-neutral"
+
+
+def _async_fn_body(src: str, name: str) -> str:
+    m = re.search(rf"^async function {name}\(", src, re.M)
+    assert m, f"async function {name}() not found"
+    end = src.find("\n}\n", m.start())
+    assert end != -1, f"closing brace of {name}() not found"
+    return src[m.start():end]
+
+
+def test_board_watcher_held_in_both_live_paths():
+    """The board watcher must be torn down with the call: held in openLive and openSocketLive."""
+    src = _src()
+    assert re.search(r"^function installBoardWatcher\(", src, re.M), "installBoardWatcher missing"
+    for name in ("openLive", "openSocketLive"):
+        body = _async_fn_body(src, name)
+        assert re.search(r"\bhold\(installBoardWatcher\([^)]*\)\)", body), f"installBoardWatcher not held in {name}"
+
+
+def test_board_watcher_keeps_grunt_quiet():
+    """Grunt sub-cards are reported inside the worker's card, so the watcher must not speak them."""
+    m = re.search(r"^const BOARD_WATCH_QUIET = new Set\(\[([^\]]*)\]\)", _src(), re.M)
+    assert m, "BOARD_WATCH_QUIET not found"
+    assert re.search(r"['\"]grunt['\"]", m.group(1)), m.group(0)

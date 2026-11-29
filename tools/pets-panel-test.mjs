@@ -717,7 +717,7 @@ test('the voice gear no longer holds the engine or voice, only a pointer to the 
 })
 
 test('a remote chat can choose desktop bot windows when this machine hosts them', async () => {
-  const h = await setup({ connection: 'hermes-thinkpad', hostCapabilities: { desktopWindows: true, rendererHost: true } })
+  const h = await setup({ connection: 'remote-host', hostCapabilities: { desktopWindows: true, rendererHost: true } })
   try {
     await h.open()
     const item = () => h.$('[data-select-item="desktop"]')
@@ -731,7 +731,7 @@ test('a remote chat can choose desktop bot windows when this machine hosts them'
 
 test('a remote chat whose local backend cannot host keeps the pets inside Hermes', async () => {
   for (const hostCapabilities of [null, { desktopWindows: true }, { desktopWindows: false, rendererHost: true }]) {
-    const h = await setup({ connection: 'hermes-thinkpad', hostCapabilities })
+    const h = await setup({ connection: 'remote-host', hostCapabilities })
     try {
       await h.open()
       assert.equal(h.$('[data-select-item="desktop"]').disabled, true, 'no host lease means no desktop choice')

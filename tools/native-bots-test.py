@@ -13,8 +13,7 @@ import gi
 gi.require_version('Gtk','3.0')
 from gi.repository import Gtk, GLib
 root = Path(__file__).resolve().parents[1]
-default_scratch = Path(os.environ.get('TMPDIR') or tempfile.gettempdir()) / 'talk-desktop-isolated'
-scratch = Path(os.environ.get('TALK_TEST_ISOLATED_ROOT') or default_scratch).resolve()
+scratch = Path(os.environ.get('TALK_TEST_ISOLATED_ROOT', tempfile.gettempdir())).resolve()
 assert root.is_relative_to(scratch) and Path.home().is_relative_to(scratch)
 assert Path(os.environ['HERMES_HOME']).is_relative_to(scratch)
 sys.path.insert(0, str(root/'companion'))

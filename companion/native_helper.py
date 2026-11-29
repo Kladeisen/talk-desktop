@@ -3,7 +3,7 @@ import sys
 import gi
 import cairo
 from input_regions import normalize_regions
-from native_platform import cursor_position, drag_margins, keep_reachable, reveal_owner, scaled_window
+from native_platform import drag_begin, drag_drop, drag_follow, keep_reachable, reveal_owner, scaled_window, current_monitor
 from native_bots import BotWindow
 
 gi.require_foreign('cairo')
@@ -82,6 +82,7 @@ html=(root/'companion'/'view.html').read_text().replace('PET_NONCE',nonce).repla
 web.load_html(html,'file://'+str(root/'companion')+'/')
 win.add(web)
 queue=Queue(maxsize=32);stopping=threading.Event();wake=threading.Event();ready=False;drag=None
+main_monitor=None  # monitor the last drag dropped the pet on; None = wherever it opened
 bot_windows={}
 sprites={}  # sheet id -> data URI, fetched once from the broker's /sprite endpoint
 main_sprite=None  # sheet id the main view already holds; sheets travel once
@@ -97,7 +98,7 @@ def resize_main(state):
     if state.get('petSize',100)!=main_size:
         main_size=state.get('petSize',100);width,height,PET_BOX=scaled_window(main_size)
         web.set_size_request(width,height);win.resize(width,height)
-        keep_reachable(GtkLayerShell,Gdk,win,(width,height),PET_BOX)
+        keep_reachable(GtkLayerShell,Gdk,win,(width,height),PET_BOX,main_monitor)
     for surface in bot_windows.values():
         if surface.size!=state.get('botSize',100): surface.resize(state.get('botSize',100))
     if bot_reset is not None and state.get('botReset',0)!=bot_reset:
@@ -125,8 +126,12 @@ def evaluate(value):
             bot_windows[identity].receive({'generation':value['generation'],'bot':bot,'acks':value.get('acks',{})})
         if {'petSize','botSize','botReset'}&set(state): resize_main(state)
         if 'state' in value:
-            if state.get('petVisible',True): win.show_all()
-            else: win.hide()
+            # Only on a visibility change: during a live call the state changes several times a second
+            # (meter bands, speaking flags), and show_all() on an already-mapped layer surface makes the
+            # compositor re-present it, which reads as the pet blinking.
+            if state.get('petVisible',True):
+                if not win.get_visible(): win.show_all()
+            elif win.get_visible(): win.hide()
         global main_sprite
         pet=state.get('pet')
         if ready and isinstance(pet,dict) and pet.get('spriteId')!=main_sprite and sprites.get(pet.get('spriteId')):
@@ -168,17 +173,14 @@ def message(manager,result):
             try: reveal_owner()
             except Exception: evaluate({'warning':'Could not reveal owning Hermes window'})
         elif kind=='drag':
-            global drag
+            global drag,main_monitor
             phase=data.get('phase')
-            if phase=='start':
-                monitor=Gdk.Display.get_default().get_monitor_at_window(win.get_window())
-                geometry=monitor.get_geometry()
-                drag=((GtkLayerShell.get_margin(win,GtkLayerShell.Edge.LEFT),GtkLayerShell.get_margin(win,GtkLayerShell.Edge.BOTTOM)),cursor_position(),(geometry.width,geometry.height),(win.get_allocated_width(),win.get_allocated_height()))
-            elif phase=='move' and drag:
-                left,bottom=drag_margins(drag[0],drag[1],cursor_position(),drag[2],drag[3],PET_BOX)
-                GtkLayerShell.set_margin(win,GtkLayerShell.Edge.LEFT,left)
-                GtkLayerShell.set_margin(win,GtkLayerShell.Edge.BOTTOM,bottom)
-            elif phase=='end': drag=None
+            if phase=='start': drag=drag_begin(GtkLayerShell,Gdk,win,main_monitor)
+            elif phase=='move' and drag: drag_follow(GtkLayerShell,win,drag,PET_BOX)
+            elif phase=='end' and drag:
+                # Released: the pet moves to the monitor under the cursor (see native_platform).
+                try: main_monitor=drag_drop(GtkLayerShell,Gdk,win,drag,PET_BOX)
+                finally: drag=None
         elif kind=='command' and isinstance(data.get('command'),dict):
             queue.put_nowait(data['command']);wake.set()
     except (ValueError,TypeError,OverflowError): pass

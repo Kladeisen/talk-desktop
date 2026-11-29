@@ -27,9 +27,16 @@ const KEY_ENGINE = 'engine.v1'
 const askBeforeChat = ctx => (ctx.storage.get(KEY_CHAT) || '1') !== '0' && (ctx.storage.get(KEY_ASK_CHAT) || '1') !== '0'
 const VOICES = ['marin', 'cedar', 'alloy', 'echo', 'shimmer', 'verse', 'sage', 'ballad']
 const V3_VOICES = ['cove', 'juniper', 'maple', 'spruce', 'ember', 'vale', 'breeze', 'arbor', 'sol']
+// Socket engines: the renderer holds the provider WebSocket and the audio (openSocketLive).
+const SOCKET_ENGINES = ['grok', 'gemini']
+const GROK_VOICES = ['eve', 'ara', 'leo', 'rex', 'sal']
+const GEMINI_VOICES = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Aoede', 'Leda', 'Orus', 'Zephyr']
+const ENGINES = ['codex', 'hermes', 'hermes-live', ...SOCKET_ENGINES]
 const effVoiceFor = (engine, stored) => {
   const v = String(stored || '')
   if (engine === 'codex') return V3_VOICES.indexOf(v) >= 0 ? v : 'sol'
+  if (engine === 'grok') return GROK_VOICES.indexOf(v) >= 0 ? v : 'eve'
+  if (engine === 'gemini') return GEMINI_VOICES.indexOf(v) >= 0 ? v : 'Puck'
   return VOICES.indexOf(v) >= 0 ? v : 'marin'
 }
 const SENTINEL_DEFAULT = '__default'
@@ -239,8 +246,9 @@ async function runVoiceTool(ctx, callId, name, args, dc, call) {
   pushTranscript('tool', '· ' + name + ' ' + JSON.stringify(args || {}).slice(0, 100))
   let output = ''
   if (name === 'send_to_chat') {
-    // Spoken acknowledgement: brief confirmation while the chat works.
-    try {
+    // Spoken acknowledgement: brief confirmation while the chat works. Gemini's tools are
+    // non-blocking, so it keeps talking (and acknowledges) on its own.
+    if (!dc?.selfAcks) try {
       dc.send(JSON.stringify({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: '[The real agent is ALREADY working on this request in the user’s chat. Now say ONE very short sentence (at most 8 words) in English confirming that you are handling it; do not give any results yet.]' }] } }))
       dc.send(JSON.stringify({ type: 'response.create' }))
     } catch {}
@@ -492,42 +500,246 @@ function handleRealtimeEvent(msg, dc, ctx, call) {
 // ── Kanban announcer: speak background Kanban notices during a live call ────
 // The gateway emits `status.update {kind:'process', text:'⏸ … Kanban t_x blocked: …'}`
 // on the chat session that subscribed to the card. Only that chat's notices are spoken.
-const _KANBAN_RE = /^\s*(?:\S+\s+)?(?:\[[^\]]*\]\s+)?(?:@\S+\s+)?Kanban\s+(t_[0-9a-z]+)\s*(.*)$/is
+// Notice text: '<glyph> [<board>] @<assignee> Kanban <id> <rest>' (board and assignee optional).
+const _KANBAN_RE = /^\s*(?:\S+\s+)?(?:\[([^\]]*)\]\s+)?(?:@\S+\s+)?Kanban\s+(t_[0-9a-z]+)\s*(.*)$/is
 function _kanbanSpeech(text) {
   const m = _KANBAN_RE.exec(String(text || ''))
   if (!m) return ''
-  const id = m[1]
-  const rest = String(m[2] || '').replace(/\s+/g, ' ').trim().slice(0, 300)
+  const id = m[2]
+  const rest = String(m[3] || '').replace(/\s+/g, ' ').trim().slice(0, 300)
   return 'Kanban card ' + id + ' ' + (rest || 'changed state')
 }
-function installKanbanAnnouncer(ctx, dc, eng, owner) {
+// What a chat notice is about, in board terms: { board, id, status } where status is the status the
+// card entered ('done — …' and '→ done' are done, 'blocked…' and 'gave up…' are blocked, '→ x' is x),
+// plus `event` for notices about an event that does not settle a status ('worker crashed' -> crashed,
+// 'timed out' -> timed_out). Board '' = not named.
+function _kanbanNotice(text) {
+  const m = _KANBAN_RE.exec(String(text || ''))
+  if (!m) return null
+  const raw = String(m[3] || '').trim()
+  const arrow = /^→\s*/.test(raw)
+  const rest = raw.replace(/^→\s*/, '')
+  const word = (/^[a-z_]+/i.exec(rest) || [''])[0].toLowerCase()
+  const out = { board: String(m[1] || '').trim(), id: m[2], status: word, event: '' }
+  if (!arrow) {
+    if (/^gave\s+up\b/i.test(rest)) out.status = 'blocked'
+    else if (/^worker\s+crashed\b/i.test(rest)) { out.status = 'crashed'; out.event = 'crashed' }
+    else if (/^timed\s+out\b/i.test(rest)) { out.status = 'timed_out'; out.event = 'timed_out' }
+  }
+  return out
+}
+// ── One announcement per real transition, both announcers ────────────────────────────────
+// The chat announcer ('chat') and the board watcher ('board') share one registry per live call.
+// A transition's identity comes from the board, not from what either source has seen: it is the
+// card's own status-change event, read from GET /tasks/<id> (its `events` list). Both sources
+// read the card before speaking and speak only an event no one has spoken yet, so a late or
+// repeated chat copy maps to the event already spoken and stays quiet, while a real re-block has
+// a new event and is spoken. A transition is marked spoken only after delivery succeeded.
+//
+// Event kind -> status the card enters. '' = it leaves for some other status; kinds not listed
+// (heartbeat, commented, attached, …) change nothing.
+const _KANBAN_ENTERS = { completed: 'done', blocked: 'blocked', gave_up: 'blocked' }
+const _KANBAN_LEAVES = new Set(['created', 'promoted', 'claimed', 'spawned', 'unblocked', 'review_requested', 'changes_requested',
+  'reclaimed', 'crashed', 'timed_out', 'stale', 'reconciled', 'archived', 'dependency_wait'])
+function _kanbanEventStatus(ev) {
+  const k = String(ev?.kind || '')
+  if (k === 'status') return String(ev?.payload?.status || '')
+  if (Object.prototype.hasOwnProperty.call(_KANBAN_ENTERS, k)) return _KANBAN_ENTERS[k]
+  if (_KANBAN_LEAVES.has(k)) return ''
+  return undefined
+}
+// The card's latest entry into notice.status: the first event of the latest unbroken run of
+// events that put it there (completed then '→ done' with nothing in between is one transition).
+// For a crashed/timed-out notice: its latest event of that kind. null = none found.
+function _kanbanEventOf(events, notice) {
+  let found = null
+  if (notice && notice.event) {
+    for (const ev of events || []) if (ev && ev.kind === notice.event) found = ev
+    return found
+  }
+  let cur, start = null
+  for (const ev of events || []) {
+    const st = _kanbanEventStatus(ev)
+    if (st === undefined || !ev) continue
+    if (st !== cur) { cur = st; start = ev }
+    if (st && st === notice?.status) found = start
+  }
+  return found
+}
+// Where a card's dedupe entries live: [connectionId, profile, board slug]. Event ids and times are
+// per board DB, so the same id and time on two boards, profiles or backends are different
+// transitions. board null = not known (a board-less notice whose board could not be read): its own
+// namespace, never merged into a named board's entries.
+function _kanbanNs(scope, board) {
+  return [String(scope?.connectionId ?? ''), String(scope?.profile ?? ''), board ? String(board) : null]
+}
+// Read the card on its board: { ns, ev }, ev null when the read fails, times out or finds no event.
+// A board-less notice reads the backend's current board (GET /boards -> current) and is placed on
+// it only when that card read finds the event; otherwise its board stays null.
+async function _kanbanResolve(fetchApi, scope, board, id, notice) {
+  const named = board ? String(board) : ''
+  try {
+    const slug = named || String((await fetchApi('/boards'))?.current || '')
+    if (!slug) return { ns: _kanbanNs(scope, null), ev: null }
+    const r = await fetchApi('/tasks/' + encodeURIComponent(id) + '?board=' + encodeURIComponent(slug))
+    if (r?.task?.id && r.task.id !== id) throw new Error('another card')
+    const ev = _kanbanEventOf(r && r.events, notice)
+    if (!ev && !named) return { ns: _kanbanNs(scope, null), ev: null }
+    return { ns: _kanbanNs(scope, slug), ev }
+  } catch { return { ns: _kanbanNs(scope, named || null), ev: null } }
+}
+// Speak (via deliver(), which returns true only when the notice went out) unless the event was
+// spoken already. Keys are JSON tuples, so no slug or id can spell another entry's key:
+//   resolved: ['e', connectionId, profile, board, card id, event id, created_at] -> true
+//   fallback: ['u', connectionId, profile, board|null, card id, status] -> time it was heard
+// A fallback (no identity) is spoken once per (namespace, card, status). The next resolved read
+// of that status in the same namespace adopts it when its event is not newer than the unknown
+// one (plus 5 s clock slack), so the board watcher does not repeat it; a newer event is a new
+// transition and is spoken. Returns whether it spoke.
+function _kanbanAnnounce(reg, res, id, status, heardAt, deliver) {
+  const ns = (res && res.ns) || _kanbanNs(null, null), ev = (res && res.ev) || null
+  const u = JSON.stringify(['u', ...ns, String(id), String(status)])
+  const key = ev ? JSON.stringify(['e', ...ns, String(id), String(ev.id ?? ''), String(ev.created_at ?? '')]) : ''
+  if (reg && key) {
+    if (reg.has(key)) return false
+    if (reg.has(u)) {
+      const pending = reg.get(u), created = Number(ev.created_at)
+      reg.delete(u)
+      if (!Number.isFinite(created) || created <= pending + 5) { reg.set(key, true); return false }
+    }
+  } else if (reg && reg.has(u)) return false
+  if (!deliver()) return false
+  if (reg) reg.set(key || u, key ? true : heardAt)
+  return true
+}
+// Push one background notice into the live call. True only when the channel was open and every send went out.
+function _kanbanDeliver(dc, eng, speech, hint) {
+  if (!dc || dc.readyState !== 'open') return false
+  const say = '[Background notification, not from the user] ' + speech + '. Tell the user this in one or two short natural sentences, in English. ' + hint
+  try {
+    if (eng === 'hermes-live') _liveSend(dc, 'session.commentary.append', null, say)
+    else if (eng === 'codex') dc.send(JSON.stringify({ type: 'session.context.append', content: [{ type: 'input_text', text: say }] }))
+    else {
+      dc.send(JSON.stringify({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: say }] } }))
+      dc.send(JSON.stringify({ type: 'response.create' }))
+    }
+  } catch { return false }
+  pushTranscript('sys', speech)
+  return true
+}
+const KANBAN_READ_MS = 4000 // a chat notice waits at most this long for its card read before falling back
+function installKanbanAnnouncer(ctx, dc, eng, owner, spoken) {
   const on = eventTap(ctx)
   if (!on) return () => {}
-  const seen = new Map()
+  let stopped = false
   const off = on('status.update', ev => {
     try {
       const p = (ev && ev.payload) || ev || {}
       const text = String(p.text || ev?.text || '')
       const speech = _kanbanSpeech(text)
       if (!speech || !ownedByCall(ev, owner)) return
-      const now = Date.now()
-      for (const [k, at] of seen) if (now - at > 60000) seen.delete(k)
-      if (seen.has(text)) return
-      seen.set(text, now)
+      // Closed channel: nothing is recorded, so a later copy of this notice can still be spoken.
       if (!dc || dc.readyState !== 'open') return
-      pushTranscript('sys', speech)
-      const say = '[Background notification, not from the user] ' + speech +
-        '. Tell the user this in one or two short natural sentences, in English. If it is blocked waiting for input, say it needs their approval or answer.'
-      if (eng === 'hermes-live') _liveSend(dc, 'session.commentary.append', null, say)
-      else if (eng === 'codex') {
-        dc.send(JSON.stringify({ type: 'session.context.append', content: [{ type: 'input_text', text: say }] }))
-      } else {
-        dc.send(JSON.stringify({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: say }] } }))
-        dc.send(JSON.stringify({ type: 'response.create' }))
-      }
+      // The card is read on the backend the notice came from (its stamped connection and profile),
+      // or the renderer's active one when the event carries no stamp.
+      const n = _kanbanNotice(text), heardAt = Date.now() / 1000
+      const scope = ev?.connectionId ? { connectionId: String(ev.connectionId), profile: petProfileKey(ev.profile) } : _kanbanScope()
+      _kanbanResolve(path => _kanbanApi(path, scope, KANBAN_READ_MS), scope, n.board, n.id, n).then(res => {
+        if (stopped) return
+        _kanbanAnnounce(spoken, res, n.id, n.status, heardAt,
+          () => _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their approval or answer.'))
+      }).catch(() => {})
     } catch {}
   })
-  return () => { try { off && off() } catch {} }
+  return () => { stopped = true; try { off && off() } catch {} }
+}
+
+// ── Board watcher: speak Kanban results while a call is live ─────────────────────────────
+// Tied to the live call only: no chat subscription, no session, no wake. While the call is up it
+// reads every board through this machine's own Kanban API every BOARD_WATCH_MS, baselines what it
+// sees first, then speaks a card that moves to done or blocked. The grunt's sub-cards stay quiet
+// (the worker reports their result inside its own card). Hang up and it stops.
+const BOARD_WATCH_MS = 15000
+const BOARD_WATCH_QUIET = new Set(['grunt'])
+// The renderer's active backend, the same (connectionId, profile) scope the desktop's own Kanban
+// view reads boards through (host.state.connectionId / host.state.profile); 'local' / 'default'
+// when the host does not expose them.
+function _kanbanScope() {
+  const st = (typeof host !== 'undefined' && host && host.state) || {}
+  return { connectionId: String(petAtomGet(st.connectionId) || '') || 'local', profile: petProfileKey(petAtomGet(st.profile)) }
+}
+function _kanbanApi(path, scope, timeoutMs = 8000) {
+  const api = typeof window === 'undefined' ? null : window.hermesDesktop?.api
+  if (typeof api !== 'function') return Promise.reject(new Error('Desktop bridge unavailable'))
+  const { connectionId, profile } = scope || _kanbanScope()
+  return api({ path: '/api/plugins/kanban' + path, method: 'GET', connectionId, profile, timeoutMs })
+}
+// One poll: list boards, then read them all at once; each board is diffed and spoken as soon as
+// it arrives, so a slow or failing board delays only itself. `seen` is keyed by scope + slug so
+// a backend switch mid-call baselines the other gateway's boards instead of diffing across them.
+async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken) {
+  const r = await fetchApi('/boards')
+  const slugs = [...new Set(((r && r.boards) || []).map(b => b && b.slug).filter(Boolean))]
+  return Promise.allSettled(slugs.map(async slug => {
+    const board = await fetchApi('/board?board=' + encodeURIComponent(slug))
+    const tasks = [].concat(...(((board && board.columns) || []).map(c => c.tasks || [])))
+    const key = scopeKey + '\u0000' + slug
+    const prev = seen.has(key) ? seen.get(key) : null
+    const { next, spoken } = _boardTransitions(prev, tasks)
+    seen.set(key, next)
+    for (const t of spoken) onSpoken(slug, t)
+  }))
+}
+function _boardSpeech(board, t) {
+  const title = String(t?.title || t?.id || 'a card').replace(/\s+/g, ' ').trim().slice(0, 120)
+  const sum = String(t?.latest_summary || t?.result || t?.last_failure_error || '').replace(/\s+/g, ' ').trim()
+  const first = sum ? sum.split(/(?<=[.!?])\s/)[0].slice(0, 220).replace(/[\s.!?;:,]+$/, '') : ''
+  const verb = t?.status === 'done' ? 'is done' : t?.status === 'blocked' ? 'is blocked' : ''
+  if (!verb) return ''
+  return 'Kanban card "' + title + '" on project ' + board + ' ' + verb + (first ? ': ' + first : '')
+}
+function _boardTransitions(prev, tasks) {
+  // prev: Map(id -> status) from the last read, or null for a board seen for the first time.
+  // moved: every card whose status changed (spoken ones included, quiet ones too).
+  const next = new Map(), spoken = [], moved = []
+  for (const t of tasks || []) {
+    if (!t || !t.id) continue
+    next.set(t.id, t.status)
+    if (!prev) continue
+    if (prev.get(t.id) === t.status) continue
+    moved.push(t)
+    if (BOARD_WATCH_QUIET.has(String(t.assignee || ''))) continue
+    if (t.status === 'done' || t.status === 'blocked') spoken.push(t)
+  }
+  return { next, spoken, moved }
+}
+function installBoardWatcher(dc, eng, call, spoken) {
+  const seen = new Map()
+  let stopped = false, timer = null
+  const live = () => !stopped && !!dc && dc.readyState === 'open' && !(call && !call.active)
+  // A done/blocked move: read the card for its event identity, then speak it unless the chat
+  // announcer (or an earlier poll) already spoke that event. Nothing is recorded while the
+  // channel is closed.
+  const speak = (fetchApi, scope, slug, t) => {
+    if (!live()) return
+    const speech = _boardSpeech(slug, t)
+    if (!speech) return
+    const heardAt = Date.now() / 1000
+    _kanbanResolve(fetchApi, scope, slug, t.id, { status: t.status, event: '' }).then(res => {
+      _kanbanAnnounce(spoken, res, t.id, t.status, heardAt,
+        () => live() && _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their answer.'))
+    }).catch(() => {})
+  }
+  const tick = async () => {
+    if (stopped || (call && !call.active)) return
+    try {
+      const scope = _kanbanScope(), fetchApi = path => _kanbanApi(path, scope)
+      await _boardWatchPass(fetchApi, scope.connectionId + '\u0000' + scope.profile, seen, (slug, t) => speak(fetchApi, scope, slug, t))
+    } catch {}
+    if (!stopped) timer = setTimeout(tick, BOARD_WATCH_MS)
+  }
+  tick()
+  return () => { stopped = true; clearTimeout(timer) }
 }
 
 // A background event belongs to the call only when it carries the call owner's exact chat (the gateway's
@@ -655,6 +867,7 @@ async function startLive(ctx, options) {
 
 async function openLive(ctx, { profile, voice, micId, outId, engine, log }, call) {
   const eng = engine || 'codex'
+  if (SOCKET_ENGINES.includes(eng)) return openSocketLive(ctx, { profile, voice, micId, outId, engine: eng, log }, call)
   const { hold, alive } = call
   clearTranscript()
   liveAudioMs = 0
@@ -757,7 +970,9 @@ async function openLive(ctx, { profile, voice, micId, outId, engine, log }, call
 
   // Kanban notices (blocked / completed / crashed …) arrive as status.update events on
   // the chat session, outside any voice-initiated turn. Read them aloud while live.
-  hold(installKanbanAnnouncer(ctx, dc, eng, call.owner))
+  const kanbanSpoken = new Map() // spoken Kanban events (by card event identity), shared by both announcers
+  hold(installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken))
+  hold(installBoardWatcher(dc, eng, call, kanbanSpoken))
   hold(installSubagentAnnouncer(ctx, dc, eng, call.owner))
 
   let audioEl = null
@@ -956,6 +1171,433 @@ async function openLive(ctx, { profile, voice, micId, outId, engine, log }, call
     setMuted: desired => ctl.setMuted(desired),
     toggleMute: () => { try { return ctl.toggleMute() } catch {} return false }
   }
+}
+
+// ── Socket engines: xAI Grok Voice and Gemini Live ─────────────────────────
+// The backend (/socket/session) mints a short-lived token with the provider key and builds the first
+// message with the same persona, tools and chat-handoff policy as the other engines. Here the renderer
+// opens the provider WebSocket, streams the mic as PCM16, and plays PCM16 replies through WebAudio.
+// Tool calls and background notices reuse runVoiceTool and the announcers through a channel adapter
+// that speaks the OpenAI Realtime shape they already write.
+
+const _PCM_WORKLET = 'class P extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("td-pcm",P)'
+
+// Stateful box-filter resampler (mic rate → provider rate); keeps the fractional position across chunks.
+function makeResampler(src, dst) {
+  const ratio = src / dst
+  let buf = new Float32Array(0), pos = 0
+  return input => {
+    const joined = new Float32Array(buf.length + input.length)
+    joined.set(buf); joined.set(input, buf.length)
+    const out = []
+    while (pos + ratio <= joined.length) {
+      const a = Math.floor(pos), b = Math.max(a + 1, Math.floor(pos + ratio))
+      let s = 0
+      for (let i = a; i < b; i++) s += joined[i]
+      out.push(s / (b - a))
+      pos += ratio
+    }
+    const used = Math.floor(pos)
+    buf = joined.slice(used); pos -= used
+    return Float32Array.from(out)
+  }
+}
+
+function pcm16Base64(f32) {
+  const bytes = new Uint8Array(f32.length * 2)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < f32.length; i++) { const v = Math.max(-1, Math.min(1, f32[i])); view.setInt16(i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true) }
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+function base64Pcm16ToFloat(b64) {
+  const bin = atob(String(b64 || ''))
+  const n = bin.length >> 1
+  const out = new Float32Array(n)
+  for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v >= 0x8000) v -= 0x10000; out[i] = v / 0x8000 }
+  return out
+}
+
+// xAI sends cumulative user transcripts (each update repeats the whole utterance so far).
+function _userSnapshot(text) {
+  const t = String(text || '').trim()
+  if (!t) return
+  const open = _recentOpen('user', Date.now()) || _lastOpen('user')
+  if (open) { open.text = t; open.at = Date.now(); _bumpTranscript(); return }
+  _push('user', t, false)
+}
+
+async function openSocketLive(ctx, { profile, voice, micId, outId, engine, log }, call) {
+  const eng = engine
+  const gemini = eng === 'gemini'
+  const { hold, alive } = call
+  clearTranscript()
+  liveAudioMs = 0
+  bus.set({ err: '', widget: true, stage: 'mint' })
+  hold(() => {
+    for (let i = 0; i < transcript.length; i++) transcript[i].done = true
+    _liveRefs = null
+    currentBotTurnId = ''
+    _botSpeakingSince = 0
+    bus.set({ live: false, stage: 'idle', micLevel: 0, remoteLevel: 0, widget: false, muted: false, spkBot: false, spkUser: false })
+  })
+  log('requesting ' + eng + ' session…')
+  const sess = await ctx.rest('/socket/session', {
+    method: 'POST',
+    body: { provider: eng, profile: profile || null, voice: voice || null, allowChat: (ctx.storage.get(KEY_CHAT) || '1') !== '0', askBeforeChat: askBeforeChat(ctx) },
+    timeoutMs: 45000
+  })
+  alive()
+  if (!sess || !sess.url || !sess.first) throw new Error('SOCKET_TOKEN_FAILED: no session from the backend')
+  bus.botName = sess.botName || ''
+  handoffMode = 'client'
+  _liveRefs = null  // no peer connection: barge-in is the provider's own VAD (interrupted / speech_started)
+
+  log('opening microphone…')
+  const audioC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+  if (micId) audioC.deviceId = { exact: micId }
+  let stream
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: audioC }) } catch (e) {
+    if (!micId) throw new Error('MIC: ' + (e?.name || '') + ' — check permissions or try another microphone in the settings')
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }) } catch (e2) {
+      throw new Error('MIC: ' + ((e2 && e2.name) || '') + ' — check permissions or try another microphone in the settings')
+    }
+    pushTranscript('sys', 'Could not open the selected mic; using the system default.')
+  }
+  hold(() => stream.getTracks().forEach(t => t.stop()))
+  alive()
+  bus.set({ live: true, stage: 'offering', micLevel: 0, remoteLevel: 0 })
+
+  // Audio graph: capture (mic → analyser + PCM tap) and playback (queued buffers → gain → analyser → out).
+  const audioCtx = new AudioContext()
+  hold(() => audioCtx.close())
+  if (audioCtx.state === 'suspended') { try { await audioCtx.resume() } catch {} }
+  alive()
+  const micSrc = audioCtx.createMediaStreamSource(stream)
+  const analyserMic = audioCtx.createAnalyser(); analyserMic.fftSize = 512
+  const silent = audioCtx.createGain(); silent.gain.value = 0; silent.connect(audioCtx.destination)
+  micSrc.connect(analyserMic); analyserMic.connect(silent)
+  const outGain = audioCtx.createGain()
+  const analyserBot = audioCtx.createAnalyser(); analyserBot.fftSize = 256
+  // Play through an <audio> element fed by a MediaStream, like the WebRTC engines do. Chromium's echo
+  // canceller uses that element's output as its reference; WebAudio routed straight to the destination is
+  // not reliably cancelled, so the model hears itself, cuts itself off and answers its own echo (the blips).
+  const outStream = audioCtx.createMediaStreamDestination()
+  outGain.connect(analyserBot); analyserBot.connect(outStream)
+  const outEl = new Audio()
+  outEl.srcObject = outStream.stream
+  outEl.autoplay = true
+  if (outId && outEl.setSinkId) { try { await outEl.setSinkId(outId) } catch (e) { log('output: ' + (e?.message || e)) } }
+  outEl.play().catch(() => log('click to play audio'))
+  hold(() => { try { outEl.pause(); outEl.srcObject = null } catch {} })
+
+  // Playback queue.
+  const playing = new Set()
+  let playHead = 0, spkOffTimer = 0
+  hold(() => clearTimeout(spkOffTimer))
+  // A hard cut mid-waveform is a click: fade the output over 20 ms, then stop the sources.
+  const stopPlayback = () => {
+    clearTimeout(spkOffTimer)
+    const now = audioCtx.currentTime
+    try { outGain.gain.cancelScheduledValues(now); outGain.gain.setValueAtTime(outGain.gain.value, now); outGain.gain.linearRampToValueAtTime(0, now + 0.02) } catch {}
+    for (const s of playing) { try { s.onended = null; s.stop(now + 0.022) } catch {} }
+    try { outGain.gain.setValueAtTime(1, now + 0.03) } catch {}
+    playing.clear(); playHead = 0
+    if (bus.spkBot || bus.remoteLevel) bus.set({ spkBot: false, remoteLevel: 0 })
+  }
+  hold(stopPlayback)
+  // Jitter buffer: chunks arrive over the network in bursts. When the queue has run dry (the first chunk,
+  // or a late one mid-sentence), start 150 ms ahead so the next chunks land back to back instead of each
+  // leaving a gap — those gaps were the clicks and the choppy, robotic stutter. A chunk that starts after
+  // a gap fades in over 4 ms so it never starts mid-waveform.
+  // Adaptive: every gap inside a reply (queue ran dry less than a second after the last chunk) grows the
+  // buffer by 100 ms, up to 500 ms, so a jittery connection stops producing gaps after the first few.
+  let JITTER_S = 0.15
+  const audioStats = { gaps: 0, interrupts: 0 }
+  hold(() => { if (audioStats.gaps || audioStats.interrupts) pushTranscript('sys', 'Audio: ' + audioStats.gaps + ' playback gaps, ' + audioStats.interrupts + ' interruptions, final buffer ' + Math.round(JITTER_S * 1000) + ' ms') })
+  const playPcm = b64 => {
+    const f = base64Pcm16ToFloat(b64)
+    if (!f.length) return
+    const underrun = playHead < audioCtx.currentTime + 0.01
+    if (underrun && playHead && audioCtx.currentTime - playHead < 1) { audioStats.gaps++; JITTER_S = Math.min(0.5, JITTER_S + 0.1) }
+    if (underrun) { const n = Math.min(f.length, Math.round(sess.outputRate * 0.004)); for (let i = 0; i < n; i++) f[i] *= i / n }
+    const buffer = audioCtx.createBuffer(1, f.length, sess.outputRate)
+    buffer.copyToChannel(f, 0)
+    const src = audioCtx.createBufferSource()
+    src.buffer = buffer
+    src.connect(outGain)
+    const at = underrun ? audioCtx.currentTime + JITTER_S : playHead
+    src.start(at)
+    playHead = at + buffer.duration
+    liveAudioMs += buffer.duration * 1000
+    playing.add(src)
+    // Chunks arrive as separate buffers: a gap between two must not read as "stopped speaking", or the
+    // pet and meters flip state on every chunk. Speaking ends only after 400 ms with nothing queued.
+    clearTimeout(spkOffTimer)
+    if (!bus.spkBot) bus.set({ spkBot: true })
+    src.onended = () => {
+      playing.delete(src)
+      if (playing.size) return
+      clearTimeout(spkOffTimer)
+      spkOffTimer = setTimeout(() => { if (!playing.size && bus.spkBot) bus.set({ spkBot: false }) }, 400)
+    }
+  }
+  const drained = () => !playing.size
+
+  // Mic capture: AudioWorklet (blob module), ScriptProcessor when the worklet cannot load.
+  const resample = makeResampler(audioCtx.sampleRate, sess.inputRate)
+  let ready = false, resumeHandle = '', reconnects = 0, connectedAt = 0, closing = false, started = false
+  let pending = [], pendingLen = 0, mutedNow = false
+  const chunk = Math.round(sess.inputRate * 0.08)  // ~80 ms per send
+  let ws = null
+  const sendAudio = f32 => {
+    if (mutedNow || !ws || ws.readyState !== 1 || !ready) return
+    const r = resample(f32)
+    if (!r.length) return
+    pending.push(r); pendingLen += r.length
+    if (pendingLen < chunk) return
+    const all = new Float32Array(pendingLen)
+    let o = 0
+    for (const p of pending) { all.set(p, o); o += p.length }
+    pending = []; pendingLen = 0
+    const data = pcm16Base64(all)
+    ws.send(JSON.stringify(gemini ? { realtimeInput: { audio: { mimeType: 'audio/pcm;rate=' + sess.inputRate, data } } }
+      : { type: 'input_audio_buffer.append', audio: data }))
+  }
+  try {
+    const url = URL.createObjectURL(new Blob([_PCM_WORKLET], { type: 'application/javascript' }))
+    try { await audioCtx.audioWorklet.addModule(url) } finally { URL.revokeObjectURL(url) }
+    const node = new AudioWorkletNode(audioCtx, 'td-pcm')
+    node.port.onmessage = e => sendAudio(e.data)
+    micSrc.connect(node); node.connect(silent)
+    hold(() => { try { node.port.onmessage = null; node.disconnect() } catch {} })
+  } catch {
+    const node = audioCtx.createScriptProcessor(4096, 1, 1)
+    node.onaudioprocess = e => sendAudio(e.inputBuffer.getChannelData(0).slice(0))
+    micSrc.connect(node); node.connect(silent)
+    hold(() => { try { node.onaudioprocess = null; node.disconnect() } catch {} })
+  }
+  alive()
+
+  // Channel adapter: runVoiceTool and the announcers write OpenAI Realtime events; Gemini gets them translated.
+  const toolNames = new Map()
+  const channel = {
+    selfAcks: gemini,
+    get readyState() { return ws && ws.readyState === 1 && ready ? 'open' : 'closed' },
+    send(raw) {
+      if (!ws || ws.readyState !== 1) return
+      let m = null
+      try { m = JSON.parse(raw) } catch { return }
+      if (!gemini) {
+        // xAI starts the next reply at once; wait for queued audio so replies never overlap.
+        if (m.type === 'response.create' && !drained()) {
+          const t0 = Date.now()
+          const wait = () => { if (!call.active) return; if (drained() || Date.now() - t0 > 15000) { try { ws.send(raw) } catch {} } else setTimeout(wait, 120) }
+          setTimeout(wait, 120)
+          return
+        }
+        ws.send(raw); return
+      }
+      const item = m.item || {}
+      if (m.type === 'conversation.item.create' && item.type === 'function_call_output') {
+        ws.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: item.call_id, name: toolNames.get(item.call_id) || 'send_to_chat',
+          response: { result: String(item.output || ''), scheduling: 'WHEN_IDLE' } }] } }))
+      } else if (m.type === 'conversation.item.create' && item.type === 'message') {
+        const text = (item.content || []).map(c => (c && c.text) || '').join('')
+        if (text) ws.send(JSON.stringify({ realtimeInput: { text } }))
+      }
+      // response.create: Gemini replies on its own after a tool response or text input.
+    }
+  }
+
+  const drop = reason => {
+    if (!call.active) return
+    call.close('CALL_DROPPED')
+    if (!started) return
+    const message = voiceErrorMessage(new Error(reason || 'CALL_DROPPED'))
+    bus.set({ err: message, widget: true, stage: 'error', live: false, micLevel: 0, remoteLevel: 0 })
+    host.notify?.({ kind: 'error', message })
+  }
+
+  const onGrok = msg => {
+    const t = msg.type
+    if (t === 'session.updated' && !ready) { ready = true; markReady(); return }
+    if (t === 'response.output_audio.delta' || t === 'response.audio.delta') { playPcm(msg.delta); return }
+    if (t === 'conversation.item.input_audio_transcription.updated') { _userSnapshot(msg.transcript || msg.delta); return }
+    if (t === 'input_audio_buffer.speech_started') { if (playing.size) audioStats.interrupts++; stopPlayback(); bus.set({ spkUser: true }); return }
+    if (t === 'error') { const m = msg.error?.message || msg.error?.code || msg.message; if (m) pushTranscript('sys', 'error: ' + String(m).slice(0, 160)); return }
+    handleRealtimeEvent(msg, channel, ctx, call)
+  }
+
+  const onGemini = msg => {
+    if (msg.setupComplete !== undefined) { if (!ready) { ready = true; markReady() } else pushTranscript('sys', 'Reconnected.'); return }
+    const sc = msg.serverContent
+    if (sc) {
+      if (sc.interrupted) { if (playing.size) audioStats.interrupts++; stopPlayback(); pushTranscript('sys', 'interrupted — I am listening') }
+      if (sc.inputTranscription?.text) { if (!bus.spkUser) bus.set({ spkUser: true }); pushUserDelta(sc.inputTranscription.text) }
+      const parts = sc.modelTurn?.parts || []
+      for (const p of parts) { const d = p.inlineData; if (d && /^audio\/pcm/.test(String(d.mimeType || ''))) playPcm(d.data) }
+      if (parts.length || sc.outputTranscription?.text) {
+        if (bus.spkUser) { bus.set({ spkUser: false }); const u = _lastOpen('user'); if (u) { u.done = true; _bumpTranscript() } }
+      }
+      if (sc.outputTranscription?.text) pushTranscript('bot', sc.outputTranscription.text)
+      if (sc.turnComplete) { const b = _lastOpen('bot'); if (b) { b.done = true; _bumpTranscript() } }
+    }
+    const calls = msg.toolCall?.functionCalls
+    if (Array.isArray(calls)) for (const fc of calls) {
+      toolNames.set(fc.id, fc.name)
+      try { runVoiceTool(ctx, fc.id, fc.name || 'tool', fc.args || {}, channel, call).catch(() => {}) } catch {}
+    }
+    if (msg.toolCallCancellation) pushTranscript('sys', 'The voice cancelled a pending tool call.')
+    if (msg.sessionResumptionUpdate) {
+      const u = msg.sessionResumptionUpdate
+      if (u.resumable === false) resumeHandle = ''
+      else if (u.newHandle) resumeHandle = u.newHandle
+    }
+    if (msg.goAway) { log('goAway ' + (msg.goAway.timeLeft || '')); reconnect() }
+  }
+
+  let markReady = () => {}
+  const open = isResume => new Promise((resolve, reject) => {
+    const sock = new WebSocket(sess.url, sess.protocols && sess.protocols.length ? sess.protocols : undefined)
+    sock.binaryType = 'arraybuffer'
+    ws = sock
+    let settled = false
+    const fail = err => { if (!settled) { settled = true; reject(err) } }
+    markReady = () => { if (!settled) { settled = true; resolve() } }
+    sock.onopen = () => {
+      const first = JSON.parse(JSON.stringify(sess.first))
+      if (gemini && isResume && resumeHandle) first.setup.sessionResumption = { handle: resumeHandle }
+      sock.send(JSON.stringify(first))
+      // Grok acks session.update with session.updated; a quiet server still gets the call after 4 s.
+      if (!gemini) setTimeout(() => { if (!ready && sock === ws && sock.readyState === 1) { ready = true; markReady() } }, 4000)
+    }
+    sock.onmessage = ev => {
+      let text = ev.data
+      if (text instanceof ArrayBuffer) text = new TextDecoder().decode(text)
+      let msg = null
+      try { msg = JSON.parse(text) } catch { return }
+      if (gemini && msg.error) { pushTranscript('sys', 'error: ' + String(msg.error.message || msg.error.status || 'Gemini error').slice(0, 160)) }
+      try { gemini ? onGemini(msg) : onGrok(msg) } catch (e) { log('event: ' + (e?.message || e)) }
+    }
+    sock.onerror = () => fail(new Error('SOCKET_UNREACHABLE: could not open the ' + eng + ' socket'))
+    sock.onclose = ev => {
+      const why = String(ev.reason || '').slice(0, 160)
+      if (!settled) { fail(new Error('SOCKET_CLOSED: ' + (why || 'closed (' + ev.code + ')'))); return }
+      if (sock !== ws || closing || !call.active) return
+      if (why) pushTranscript('sys', eng + ' closed: ' + why)
+      // Gemini connections last ~10 minutes; resume with the last handle. Grok has no resumption here.
+      if (gemini && reconnects < 20) { if (resumeHandle) reconnect(); else if (!reconnecting) { reconnecting = true; reconnects++; ws = null; freshSession() } }
+      else drop('CALL_DROPPED')
+    }
+  })
+  let reconnecting = false
+  const reconnect = () => {
+    if (reconnecting || !call.active || !gemini || !resumeHandle) return
+    reconnecting = true; reconnects++
+    const old = ws
+    ws = null
+    try { old && old.close() } catch {}
+    open(true).then(() => { reconnecting = false }).catch(() => freshSession())
+  }
+  // Resumption can be refused ("session not found or expired") and the one-use token is spent. Keep the
+  // call: mint a new session and carry the recent transcript into its instructions, so it starts fresh
+  // but knows what was said.
+  const freshSession = async () => {
+    try {
+      if (!call.active) return
+      pushTranscript('sys', 'Gemini session expired; starting a fresh one…')
+      const next = await ctx.rest('/socket/session', {
+        method: 'POST',
+        body: { provider: eng, profile: profile || null, voice: voice || null, allowChat: (ctx.storage.get(KEY_CHAT) || '1') !== '0', askBeforeChat: askBeforeChat(ctx) },
+        timeoutMs: 45000
+      })
+      if (!call.active) return
+      if (!next || !next.url || !next.first) throw new Error('SOCKET_TOKEN_FAILED: no session from the backend')
+      const recent = transcript.filter(it => it.role === 'user' || it.role === 'bot').slice(-12)
+        .map(it => (it.role === 'user' ? 'User: ' : 'You: ') + String(it.text || '').slice(0, 300)).join('\n')
+      if (recent && next.first.setup?.systemInstruction?.parts) next.first.setup.systemInstruction.parts.push({ text:
+        'This call reconnected after a network session expired. The conversation so far (most recent last), for context only; do not repeat it or greet again:\n' + recent })
+      sess.url = next.url; sess.protocols = next.protocols || []; sess.first = next.first
+      resumeHandle = ''
+      await open(false)
+      reconnecting = false
+      pushTranscript('sys', 'Reconnected.')
+    } catch (e) { reconnecting = false; drop(e?.message) }
+  }
+  hold(() => {
+    closing = true
+    try { if (ws && ws.readyState <= 1) ws.close(1000, 'hang up') } catch {}
+  })
+
+  log('connecting to ' + eng + '…')
+  bus.set({ stage: 'connecting' })
+  await open(false)
+  alive()
+  connectedAt = Date.now()
+  bus.set({ stage: 'connected' })
+  playChime('connect')
+  log('live')
+
+  const kanbanSpoken = new Map() // spoken Kanban events (by card event identity), shared by both announcers
+  hold(installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken))
+  hold(installBoardWatcher(channel, eng, call, kanbanSpoken))
+  hold(installSubagentAnnouncer(ctx, channel, eng, call.owner))
+  hold(() => {
+    const durMs = connectedAt ? Date.now() - connectedAt : 0
+    if (durMs > 4000) ctx.rest('/voice/usage/report', { method: 'POST', body: { durationMs: Math.round(durMs), audioMs: Math.round(liveAudioMs || 0) }, timeoutMs: 8000 }).catch(() => {})
+  })
+  const idleTimer = setInterval(() => {
+    const now = Date.now()
+    let changed = false
+    for (let i = 0; i < transcript.length; i++) { const it = transcript[i]; if (!it.done && now - (it.at || 0) > IDLE_MS) { it.done = true; changed = true } }
+    if (changed) _bumpTranscript()
+  }, 1000)
+  hold(() => clearInterval(idleTimer))
+
+  // Meters (same feel as the WebRTC engines).
+  const buf = new Uint8Array(analyserMic.frequencyBinCount), bufR = new Uint8Array(analyserBot.frequencyBinCount)
+  const tdM = new Uint8Array(analyserMic.fftSize), tdR = new Uint8Array(analyserBot.fftSize)
+  const binOf = (f, len) => Math.min(len - 1, Math.round(f / (audioCtx.sampleRate / 2) * len))
+  const edgeHz = [100, 250, 500, 900, 1600, 2800, 4500]
+  const bandAvg = (arr, a, b) => { let s = 0; const n = Math.max(1, b - a); for (let i = a; i < b; i++) s += arr[i]; return s / n / 255 }
+  const rms = td => { let s = 0; for (let i = 0; i < td.length; i++) { const v = (td[i] - 128) / 128; s += v * v } return Math.sqrt(s / td.length) * 3.2 }
+  let lastEmit = 0
+  const tick = () => {
+    if (!call.active) return
+    const bands = [0, 0, 0, 0, 0, 0], remBands = [0, 0, 0, 0, 0, 0]
+    let m = 0, r = 0
+    try {
+      analyserMic.getByteFrequencyData(buf); analyserBot.getByteFrequencyData(bufR)
+      for (let i = 0; i < 6; i++) {
+        bands[i] = bandAvg(buf, binOf(edgeHz[i], buf.length), binOf(edgeHz[i + 1], buf.length)); m = Math.max(m, bands[i])
+        remBands[i] = bandAvg(bufR, binOf(edgeHz[i], bufR.length), binOf(edgeHz[i + 1], bufR.length)); r = Math.max(r, remBands[i])
+      }
+      analyserMic.getByteTimeDomainData(tdM); analyserBot.getByteTimeDomainData(tdR)
+    } catch {}
+    bus.micLevel = bus.muted ? 0 : Math.min(1, Math.max(m, rms(tdM)))
+    bus.remoteLevel = Math.min(1, Math.max(r, rms(tdR)))
+    bus.bands = bands; bus.remBands = remBands
+    const now = performance.now()
+    if (now - lastEmit > 200) { lastEmit = now; bus.emit() }
+  }
+  const meterLoop = makeLoop(tick, 24)
+  hold(() => { if (bus.stage === 'connected') playChime('hangup'); disposeLoop(meterLoop) })
+
+  const setMuted = desired => {
+    if (mutedNow === desired) return mutedNow
+    mutedNow = desired
+    pending = []; pendingLen = 0
+    // Gemini: flush its input so a half-heard phrase is not held open while muted.
+    if (mutedNow && gemini && ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } })) } catch {} }
+    bus.set({ muted: mutedNow })
+    pushTranscript('sys', mutedNow ? 'Microphone muted' : 'Microphone on')
+    return mutedNow
+  }
+  started = true
+  return { close: call.close, setMuted, toggleMute: () => { try { return setMuted(!mutedNow) } catch {} return false } }
 }
 
 function useLiveState() {
@@ -2636,6 +3278,12 @@ function voiceErrorMessage(error) {
   if (/HERMES_LIVE_NO_KEY/.test(text)) return 'Hermes Live needs an OpenAI API key — add it in Hermes Settings → Keys → OpenAI API Key (for Whisper STT + TTS)'
   if (/HERMES_LIVE_KEY_REJECTED/.test(text)) return 'OpenAI rejected the API key for Hermes Live — check it in Hermes settings'
   if (/HERMES_LIVE_UNSUPPORTED/.test(text)) return 'This Hermes has no Hermes Live voice mode — update Hermes or switch the voice engine'
+  if (/XAI_NO_KEY/.test(text)) return 'Grok Voice needs an xAI API key — add XAI_API_KEY in Hermes Settings → Keys'
+  if (/GEMINI_NO_KEY/.test(text)) return 'Gemini Live needs a Google AI Studio key — add GEMINI_API_KEY in Hermes Settings → Keys'
+  if (/XAI_KEY_REJECTED/.test(text)) return 'xAI rejected the API key — check XAI_API_KEY in Hermes settings'
+  if (/GEMINI_KEY_REJECTED/.test(text)) return 'Google rejected the API key — check GEMINI_API_KEY in Hermes settings'
+  if (/SOCKET_CLOSED/.test(text)) return 'The voice service closed the connection — ' + text.replace(/^.*SOCKET_CLOSED:\s*/, '').slice(0, 90)
+  if (/SOCKET_UNREACHABLE/.test(text)) return "Can't reach the voice service — check the connection"
   if (/HERMES_LIVE_UNREACHABLE|^(?:offer )?50[34]:|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|socket hang up|Timed out connecting|Failed to fetch/i.test(text)) return "Can't reach the voice backend — check the connection"
   return 'Voice unavailable — try again'
 }
@@ -3389,7 +4037,15 @@ function PetsPanel({ ctx }) {
       .catch(() => { if (live) setLiveStatus({ available: false, reason: 'Hermes did not answer' }) })
     return () => { live = false }
   }, [open, engine])
-  const chooseEngine = value => { if (['codex', 'hermes', 'hermes-live'].includes(value)) { setEngine(value); ctx.storage.set(KEY_ENGINE, value) } }
+  const [socketStatus, setSocketStatus] = useState(null)  // per provider: key configured (name only), voices
+  useEffect(() => {
+    if (!open || !SOCKET_ENGINES.includes(engine)) return
+    let live = true
+    Promise.resolve(ctx.rest('/socket/status', { timeoutMs: 15000 })).then(r => { if (live) setSocketStatus(r || null) })
+      .catch(() => { if (live) setSocketStatus(null) })
+    return () => { live = false }
+  }, [open, engine])
+  const chooseEngine = value => { if (ENGINES.includes(value)) { setEngine(value); ctx.storage.set(KEY_ENGINE, value) } }
   const chooseVoice = value => { setVoice(value); ctx.storage.set(KEY_VOICE, value) }
   const botsShowing = (botTracker?.bots() || []).length > 0
   const showPet = ownerHere && (mainOut !== false || !!petCompanion.open), showSizes = showPet || botsShowing
@@ -3446,12 +4102,19 @@ function PetsPanel({ ctx }) {
         jsxs(SelectContent, { children: [
           jsx(SelectItem, { value: 'codex', children: 'Codex Live \u2014 ChatGPT subscription' }),
           jsx(SelectItem, { value: 'hermes', children: 'OpenAI Realtime \u2014 API key or Codex sign-in' }),
-          jsx(SelectItem, { value: 'hermes-live', children: 'Hermes Live \u2014 your OpenAI key (~$0.05/min)' })
+          jsx(SelectItem, { value: 'hermes-live', children: 'Hermes Live \u2014 your OpenAI key (~$0.05/min)' }),
+          jsx(SelectItem, { value: 'grok', children: 'Grok Voice \u2014 your xAI key (~$0.08/min)' }),
+          jsx(SelectItem, { value: 'gemini', children: 'Gemini Live \u2014 your Google key (~$0.01/min)' })
         ] })
       ] }),
       jsx('div', { style: { ...muted, lineHeight: 1.3, margin: '4px 0 8px' }, children: engine === 'codex' ? 'On your Codex subscription \u2014 recommended.'
         : engine === 'hermes' ? 'The plugin\u2019s own realtime connection: your OpenAI API key if one is set, otherwise your Codex sign-in.'
+        : engine === 'grok' ? 'xAI Grok Voice (grok-voice-3.0). Uses XAI_API_KEY from Hermes; xAI bills $0.08 per minute, silence included.'
+        : engine === 'gemini' ? 'Google Gemini 3.8 Live. Uses GEMINI_API_KEY from Hermes; about $0.01 per minute. Reconnects itself every ~10 minutes.'
         : 'Hermes\u2019 own voice mode. Needs an OpenAI API key in Hermes; OpenAI bills about $0.05 per minute.' }),
+      SOCKET_ENGINES.includes(engine) && socketStatus && socketStatus[engine] && !socketStatus[engine].available && jsx('div', {
+        title: String(socketStatus[engine].reason || ''), style: { fontSize: 10.5, color: '#b45309', lineHeight: 1.3, marginBottom: 8 },
+        children: engine === 'grok' ? 'Add XAI_API_KEY in Hermes Settings \u2192 Keys (console.x.ai)' : 'Add GEMINI_API_KEY in Hermes Settings \u2192 Keys (aistudio.google.com)' }),
       engine === 'hermes-live' && liveStatus && !liveStatus.available && (() => {
         const reason = String(liveStatus.reason || 'Hermes cannot start it')
         // Hermes' own reason names env vars; point at the actual settings field and keep the reason as a tooltip.
@@ -3464,7 +4127,7 @@ function PetsPanel({ ctx }) {
         ? jsx('div', { style: { fontSize: 11.5, marginBottom: 8 }, children: liveStatus?.voice ? 'Voice: ' + liveStatus.voice + ' (set in Hermes settings)' : 'Voice: set in Hermes settings' })
         : jsxs(Select, { value: effVoiceFor(engine, voice), onValueChange: chooseVoice, children: [
           jsx(SelectTrigger, { style: { width: '100%' }, 'aria-label': 'Voice', children: jsx(SelectValue, {}) }),
-          jsx(SelectContent, { children: (engine === 'codex' ? V3_VOICES : VOICES).map(v => jsx(SelectItem, { value: v, children: v }, v)) })
+          jsx(SelectContent, { children: (engine === 'codex' ? V3_VOICES : engine === 'grok' ? GROK_VOICES : engine === 'gemini' ? GEMINI_VOICES : VOICES).map(v => jsx(SelectItem, { value: v, children: v }, v)) })
         ] }),
       jsx('div', { style: { ...muted, marginTop: 4 }, children: 'Applies to the next call.' })
     ] }) })

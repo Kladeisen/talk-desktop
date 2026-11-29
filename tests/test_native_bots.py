@@ -99,14 +99,16 @@ def test_bot_drag_and_shape_use_only_own_window():
     geometry=SimpleNamespace(width=1920,height=1080)
     runtime['Gdk'].Display=SimpleNamespace(get_default=lambda:SimpleNamespace(get_monitor_at_window=lambda win:SimpleNamespace(get_geometry=lambda:geometry)))
     runtime['GtkLayerShell'].get_margin=lambda win,edge:80
-    runtime['cursor_position']=lambda:(100,100)
-    runtime['drag_margins']=lambda *args:(120,140)
+    runtime['drag_begin']=lambda layer,gdk,win,chosen:{'win':win}
+    runtime['drag_follow']=lambda layer,win,drag,pet:(layer.set_margin(win,1,120),layer.set_margin(win,2,140))
+    runtime['drag_drop']=lambda layer,gdk,win,drag,pet:'dropped-monitor'
     surface.win.get_allocated_width=lambda:280
     surface.win.get_allocated_height=lambda:240
     surface.dispatch({'type':'drag','phase':'start'})
     surface.dispatch({'type':'drag','phase':'move'})
     assert margins[-2:]==[(surface.win,1,120),(surface.win,2,140)]
     surface.dispatch({'type':'drag','phase':'end'})
+    assert surface.monitor=='dropped-monitor' and other.monitor is None, 'only the dragged bot changes monitor'
     count=len(margins);surface.dispatch({'type':'drag','phase':'move'})
     assert len(margins)==count
     shapes=[]

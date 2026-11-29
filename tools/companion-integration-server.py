@@ -32,11 +32,11 @@ def verify():
     with broker.lock:
         return {'fixture':True,'child':broker.child.pid if broker.child else None,'running':bool(broker.child and broker.child.poll() is None),'state':broker.state,'pending':len(broker.pending),'acks':dict(broker.done)}
 sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1];sock.close()
-bootstrap=Path(os.environ['PET_VERIFY_BOOTSTRAP']);bootstrap.parent.mkdir(parents=True,exist_ok=True)
+bootstrap=Path(os.environ['PIPPA_VERIFY_BOOTSTRAP']);bootstrap.parent.mkdir(parents=True,exist_ok=True)
 bootstrap.write_text(json.dumps({'url':f'http://127.0.0.1:{port}','token':token}));bootstrap.chmod(0o600)
 server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning'))
 def end():
-    time.sleep(float(os.environ.get('PET_VERIFY_SERVER_SECONDS','140')));module.companion_broker.close();server.should_exit=True
+    time.sleep(float(os.environ.get('PIPPA_VERIFY_SERVER_SECONDS','140')));module.companion_broker.close();server.should_exit=True
 threading.Thread(target=end,daemon=True).start()
 try: server.run()
 finally: module.companion_broker.close();bootstrap.unlink(missing_ok=True)

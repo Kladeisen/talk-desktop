@@ -1,6 +1,6 @@
 name: Cross-platform backend
 
-# Manual only: GitHub bills Windows minutes 2x and macOS 10x.
+# Manual only: this repo is private, and GitHub bills Windows minutes 2x and macOS 10x.
 # Proves the backend half imports and its portable paths work on Windows and macOS.
 # It cannot show how the pets look there; that needs a real machine.
 on:

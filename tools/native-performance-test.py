@@ -17,26 +17,13 @@ case_name=status or 'Idle'
 if cycling or timeout_test: status='Working'
 expected_row={'Working':7,'Finished':3,'Error':5,'':0}[status]
 expected_count={'Working':6,'Finished':4,'Error':8,'':6}[status]
-
-def synthetic_sheet(counts, columns=8):
-    """Data URI of a 192x208-grid sheet with a distinct colour per cell (no real artwork)."""
-    import base64 as _b64, io as _io, cairo as _cairo
-    surface=_cairo.ImageSurface(_cairo.FORMAT_ARGB32,columns*192,len(counts)*208);paint=_cairo.Context(surface)
-    for row,count in enumerate(counts):
-        for col in range(count):
-            paint.set_source_rgba((col+1)/(columns+1),(row+1)/(len(counts)+1),.5,1);paint.rectangle(col*192+40,row*208+30,112,160);paint.fill()
-    out=_io.BytesIO();surface.write_to_png(out)
-    return 'data:image/png;base64,'+_b64.b64encode(out.getvalue()).decode()
-import hashlib
-sheet=synthetic_sheet([6,8,8,4,5,8,6,6,6])
-sheet_id=hashlib.sha256(sheet.encode()).hexdigest()
-state={'lifecycle':'idle','status':status,'muted':False,'bands':[],'capabilities':['chat'],'pet':{'spriteId':sheet_id}}
+state={'lifecycle':'idle','status':status,'muted':False,'bands':[],'capabilities':['chat']}
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
         data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if self.path=='/command': commands.append(time.monotonic())
-        body=json.dumps({'sprite':sheet} if self.path=='/sprite' else {'generation':'fixture-generation','state':state,'acks':{}}).encode()
+        body=json.dumps({'generation':'fixture-generation','state':state,'acks':{}}).encode()
         self.send_response(200);self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -52,7 +39,7 @@ def main():
             except Exception as e: results['error']=str(e);g['stop']()
         web.evaluate_javascript(script,-1,None,None,None,done,None)
     def instrument():
-        evaluate("JSON.stringify((()=>{window.probe={cells:[],centers:[],receives:0,status:document.getElementById('status').textContent==='Pet'?'':document.getElementById('status').textContent};const receive=window.petReceive;window.petReceive=value=>{probe.receives++;probe.status=value.state?.status||'';receive(value)};const c=document.getElementById('pet').getContext('2d');const draw=c.drawImage.bind(c);c.drawImage=(...args)=>{probe.cells.push([performance.now(),args[1]/192,args[2]/208,probe.status]);draw(...args);const b=document.querySelector('[data-action=chat]');if(b){const r=b.getBoundingClientRect();probe.centers.push([r.x,r.y])}};return true})())",lambda _:None)
+        evaluate("JSON.stringify((()=>{window.probe={cells:[],centers:[],receives:0,status:document.getElementById('status').textContent==='Pippa'?'':document.getElementById('status').textContent};const receive=window.pippaReceive;window.pippaReceive=value=>{probe.receives++;probe.status=value.state?.status||'';receive(value)};const c=document.getElementById('pet').getContext('2d');const draw=c.drawImage.bind(c);c.drawImage=(...args)=>{probe.cells.push([performance.now(),args[1]/192,args[2]/208,probe.status]);draw(...args);const b=document.querySelector('[data-action=chat]');if(b){const r=b.getBoundingClientRect();probe.centers.push([r.x,r.y])}};return true})())",lambda _:None)
         return False
     def click():
         global click_time
@@ -62,7 +49,7 @@ def main():
     def collect():
         def finish(value):
             results.update(value);results['commandLatencyMs']=(commands[0]-click_time)*1000 if commands else None
-            evidence=Path(os.environ.get('PET_PERF_EVIDENCE',str(Path.home()/'.hermes/cache/scratch/pet-performance')))
+            evidence=Path(os.environ.get('PIPPA_PERF_EVIDENCE',str(Path.home()/'.hermes/cache/scratch/pippa-performance')))
             evidence.mkdir(parents=True,exist_ok=True)
             (evidence/case_name).with_suffix('.json').write_text(json.dumps(results,indent=2))
             def snapshot(view,result,*args):
@@ -90,6 +77,6 @@ assert all(c[2]==({'Working':7,'Finished':3,'':0}[c[3]] if cycling else expected
 assert all(0<=c[1]<({'Working':6,'Finished':4,'':6}[c[3]] if cycling else expected_count) for c in results['cells']), 'never draw blank padding beyond the real clip frame count'
 assert len({c[1] for c in results['cells']})>1, 'working frames must advance'
 assert len({tuple(c) for c in results['centers']})==1, 'controls must not chase sprite cells while clicking'
-assert results['buttonLabels']==['Close pop-out pet','Open associated chat'], 'irrelevant controls must be hidden, not disabled'
+assert results['buttonLabels']==['Close external Pippa','Open associated chat'], 'irrelevant controls must be hidden, not disabled'
 assert results['chatIcon']=={'viewBox':'0 0 24 24','width':'16px'}, 'chat icon must match the in-app pet control'
 assert results['commandLatencyMs']<50, 'command dispatch must wake immediately, not wait for poll'

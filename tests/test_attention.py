@@ -1,4 +1,4 @@
-"""Pet "needs you" badge: backend registry fed by Hermes human-input hooks."""
+"""Pippa "needs you" badge: backend registry fed by Hermes human-input hooks."""
 import importlib.util
 import sys
 from pathlib import Path
@@ -45,7 +45,7 @@ def test_request_and_resolve_broadcast_open_set_without_prompt_or_session_key():
                platform='desktop', prompt='rm -rf / --token=sk-abc')
     assert len(sent) == 1
     first = sent[0]
-    assert first['requests'] == [{'id': 'r1', 'kind': 'approval', 'session_id': '20261014_x', 'profile': 'default', 'since': 1000000}]
+    assert first['requests'] == [{'id': 'r1', 'kind': 'approval', 'session_id': '20261014_x', 'since': 1000000}]
     assert 'sk-abc' not in repr(first) and 'agent:main' not in repr(first)
     clock.t += 5
     reg.opened(kind='clarify', request_id='r2', session_id='s2')
@@ -127,37 +127,3 @@ def test_real_hermes_hook_contract_matches_when_available():
     events = (hermes / 'hermes_cli' / 'plugin_events.py').read_text()
     assert 'def broadcast_plugin_event(plugin_id: str, event: str' in events
     assert 'PLUGIN_EVENT_PREFIX = "plugin."' in events
-
-
-def load_alerts():
-    spec = importlib.util.spec_from_file_location('bot_alerts_test', ROOT / 'bot-alerts' / '__init__.py')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_bot_alerts_layout_uses_installation_profile(tmp_path):
-    plugin = load_alerts()
-    assert plugin._layout(tmp_path / 'profiles' / 'alpha' / 'plugins' / 'talk-desktop-alerts' / '__init__.py') == ('alpha', tmp_path)
-    assert plugin._layout(tmp_path / 'plugins' / 'talk-desktop-alerts' / '__init__.py') == ('default', tmp_path)
-
-
-def test_bot_alerts_forward_profile_and_resolve_without_breaking_prompts(monkeypatch):
-    plugin = load_alerts()
-    module = load()
-    module.registry._broadcast = lambda _: None
-    monkeypatch.setattr(plugin, '_layout', lambda: ('alpha', ROOT))
-    hooks = {}
-    class Context:
-        def register_hook(self, name, callback):
-            hooks[name] = callback
-    plugin.register(Context())
-    hooks['on_human_input_request'](kind='clarify', request_id='bot-question', profile='spoofed')
-    assert module.registry.snapshot()['requests'][0]['profile'] == 'alpha'
-    hooks['on_human_input_resolved'](request_id='bot-question')
-    assert module.registry.snapshot()['requests'] == []
-    def broken():
-        raise RuntimeError('unavailable')
-    monkeypatch.setattr(plugin, '_attention', broken)
-    hooks['on_human_input_request'](kind='clarify', request_id='q')
-    hooks['on_human_input_resolved'](request_id='q')

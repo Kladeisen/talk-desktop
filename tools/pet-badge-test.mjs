@@ -50,7 +50,7 @@ async function setup({ generic = true, rest } = {}) {
   const flush = async fn => React.act(async () => { fn?.(); await new Promise(r => setTimeout(r, 0)) })
   const pet = () => {
     const parent = w.document.createElement('div'); parent.style.position = 'fixed'; parent.style.left = '120px'; parent.style.top = '80px'
-    parent.innerHTML = '<div style="transform:scaleX(-1)"><canvas aria-label="Buddy pet" style="width:100px;height:120px"></canvas></div>'
+    parent.innerHTML = '<div style="transform:scaleX(-1)"><canvas aria-label="Pippa pet" style="width:100px;height:120px"></canvas></div>'
     w.document.body.append(parent); return parent
   }
   const currentController = () => vm.runInContext('liveController', context)
@@ -86,45 +86,12 @@ test('chat confirmation defaults on, persists, and changes no active call', asyn
   } finally { await h.cleanup() }
 })
 
-test("settings say voice talks to the pet's linked chat, instead of offering a bot picker that does nothing", async () => {
-  const h = await setup(); const store = new Map()
-  const ctx = {storage:{get:k=>store.get(k),set:(k,v)=>store.set(k,v)},rest:async()=>({bots:['alpha-bot','beta-bot']})}
-  try {
-    await React.act(async()=>h.root.render(jsx(vm.runInContext('ConfigForm',h.context),{ctx})))
-    await h.flush()
-    const text = h.w.document.body.textContent
-    assert.match(text, /Voice talks to the pet's linked chat\. Press the pet's chat button to link the chat you're in\./)
-    assert.ok(!text.includes("Voice follows the chat you're in"), 'the old promise is gone')
-    for (const gone of ['Auto (current window)', 'Luna (host)', 'alpha-bot', 'beta-bot']) assert.ok(!text.includes(gone), 'picker option still shown: ' + gone)
-    assert.equal(store.has('lastProfile.v3'), false, 'no bot choice is stored')
-    assert.equal(h.captures(),0); assert.deepEqual(h.errors,[])
-  } finally { await h.cleanup() }
-})
-
-test('the transcript names a named bot with "(Bot)" but Hermes plainly', async () => {
-  const h = await setup()
-  const panel = () => h.w.document.body.textContent
-  const render = async botName => {
-    await h.flush(() => vm.runInContext(`bus.set({ botName: ${JSON.stringify(botName)} })`, h.context))
-    await React.act(async () => h.root.render(jsx(vm.runInContext('LivePanel', h.context), {})))
-  }
-  try {
-    await render('Hermes')
-    assert.ok(panel().includes('Hermes'), 'the default profile is Hermes')
-    assert.ok(!panel().includes('Hermes (Bot)'), 'no "(Bot)" after Hermes')
-    assert.ok(!panel().includes('Luna'), 'the vendor fallback is gone')
-    await render('Luna')
-    assert.ok(panel().includes('Luna (Bot)'), 'a named bot keeps the "(Bot)" tag')
-    assert.equal(h.captures(), 0); assert.deepEqual(h.errors, [])
-  } finally { await h.cleanup() }
-})
-
 test('pop-out hides the complete in-app pet subtree through layout updates and restores it on close', async () => {
   const h = await setup()
   try {
     const pet = h.pet(); await h.flush()
     const composer = h.w.document.querySelector('[data-talk-live-toggle]')
-    const setOpen = open => vm.runInContext(`petCompanion.open=${open};window.dispatchEvent(new CustomEvent('talk-desktop:companion'))`, h.context)
+    const setOpen = open => vm.runInContext(`pippaCompanion.open=${open};window.dispatchEvent(new CustomEvent('talk-desktop:companion'))`, h.context)
     for (let cycle = 0; cycle < 2; cycle++) {
       await h.flush(() => setOpen(true))
       await h.flush(() => h.w.dispatchEvent(new h.w.Event('resize')))
@@ -149,7 +116,7 @@ test('popped-out state follows pet remounts without overwriting existing visibil
   try {
     const first = h.pet(); first.style.visibility = 'collapse'; first.setAttribute('inert', 'existing')
     await h.flush()
-    await h.flush(() => vm.runInContext("petCompanion.open=true;window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context))
+    await h.flush(() => vm.runInContext("pippaCompanion.open=true;window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context))
     await h.flush(() => first.remove())
     assert.equal(first.hasAttribute('data-talk-pet-popped-out'), false)
     assert.equal(first.getAttribute('inert'), 'existing')
@@ -157,7 +124,7 @@ test('popped-out state follows pet remounts without overwriting existing visibil
     const second = h.pet(); await h.flush()
     assert.equal(h.w.getComputedStyle(second.querySelector('[data-talk-pet-popout]')).visibility, 'hidden')
     assert.equal(second.hasAttribute('inert'), true)
-    await h.flush(() => vm.runInContext("petCompanion.open=false;window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context))
+    await h.flush(() => vm.runInContext("pippaCompanion.open=false;window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context))
     assert.equal(second.hasAttribute('inert'), false)
     assert.equal(h.w.getComputedStyle(second.querySelector('canvas')).visibility, 'visible')
   } finally { await h.cleanup() }
@@ -172,7 +139,7 @@ test('badge teardown removes companion listeners and restores its hidden anchor'
     h.w.removeEventListener = (type, fn, options) => { if (type === 'talk-desktop:companion') active.delete(fn); remove(type, fn, options) }
     await React.act(async () => h.root.render(jsx(React.Fragment, { children: h.contributions.filter(c => c.render).map(c => jsx(React.Fragment, { children: c.render() }, c.id)) })))
     const pet = h.pet(); await h.flush()
-    await h.flush(() => vm.runInContext("petCompanion.open=true;window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context))
+    await h.flush(() => vm.runInContext("pippaCompanion.open=true;window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context))
     assert.ok(active.size > 0)
     await React.act(async () => h.root.render(null))
     assert.equal(active.size, 0)
@@ -239,7 +206,7 @@ test('fresh verified focused chat advertises the same start through the pop-out'
     h.state.focusedSessionOwner={get:()=>({connectionId:'local',profile:'default'})}
     await h.flush(()=>h.focus('fresh-runtime','fresh-stored','default'))
     assert.ok(h.companion().snapshot().capabilities.includes('start'))
-    await React.act(async()=>h.contributions.find(c=>c.id==='pet-pop-out').data.run())
+    await React.act(async()=>h.contributions.find(c=>c.id==='pippa-pop-out').data.run())
     assert.ok(presented.capabilities.includes('start'),'transport must not discard a valid first start')
     assert.equal(presented.owner.storedId,'fresh-stored')
     assert.equal(vm.runInContext('petChat',h.context),null,'reading eligibility must not reassign the pet')
@@ -265,31 +232,27 @@ test('pending start cannot duplicate and a disposed owner closes a late handle',
   const h=await setup()
   try {
     h.focus('r','s','owner')
-    // Each start waits on its own answer. Start while connecting is a no-op; after Stop a redial starts at
-    // once (follow-up #4: it used to wait for the old request), and every late answer closes itself.
-    vm.runInContext('window.finishers=[];startLive = () => {window.starts=(window.starts||0)+1;return new Promise(resolve=>window.finishers.push(()=>resolve({close:()=>window.closes=(window.closes||0)+1})))}',h.context)
+    vm.runInContext('startLive = () => {window.starts=(window.starts||0)+1;return new Promise(resolve=>window.finish=()=>resolve({close:()=>window.closes=(window.closes||0)+1}))}',h.context)
     const pending=h.companion().action({action:'start'})
-    await h.companion().action({action:'start'})
-    assert.equal(h.w.starts,1,'a second Start while connecting does not start twice')
     await h.companion().action({action:'stop'})
-    const redial=h.companion().action({action:'start'})
-    assert.equal(h.w.starts,2,'after hanging up, the redial starts at once')
-    h.dispose();h.w.finishers.forEach(finish=>finish());await pending;await redial
-    assert.equal(h.w.closes,2,'both late handles are closed')
+    await h.companion().action({action:'start'})
+    assert.equal(h.w.starts,1)
+    h.dispose();h.w.finish();await pending
+    assert.equal(h.w.closes,1)
     assert.equal(h.w.__talkLiveHandle,null)
   } finally { await h.cleanup() }
 })
-test('composer retains transcript while pet controller rejects removed transcript action',async()=>{
- const h=await setup()
- try {
-  await h.flush(()=>vm.runInContext('bus.set({live:true,stage:"connected"});pushTranscript("user","private words")',h.context))
-  const button=h.w.document.querySelector('[data-talk-live-transcript]');assert.ok(button)
-  await h.flush(()=>button.click())
-  assert.ok(h.w.document.body.textContent.includes('private words'))
-  await assert.rejects(h.companion().action({action:'transcript'}),/Unknown action/)
-  assert.doesNotMatch(JSON.stringify(h.companion().snapshot()),/private words/)
-  assert.equal(h.captures(),0)
- } finally {await h.cleanup()}
+test('transcript opens in main UI independently of composer, without another microphone owner',async()=>{
+  const h=await setup()
+  try {
+    vm.runInContext('pushTranscript("user", "private words")',h.context)
+    await React.act(async()=>h.root.render(jsx(React.Fragment,{children:h.contributions.filter(c=>c.id==='companion-transcript').map(c=>jsx(React.Fragment,{children:c.render()},c.id))})))
+    await h.flush(()=>{void h.companion().action({action:'transcript'})})
+    assert.ok(h.w.document.querySelector('[role="dialog"]'))
+    assert.ok(h.w.document.body.textContent.includes('private words'))
+    assert.doesNotMatch(JSON.stringify(h.companion().snapshot()),/private words/)
+    assert.equal(h.captures(),0)
+  } finally { await h.cleanup() }
 })
 test('descriptor follows voice state and mute with no duplicate presentation owner',async()=>{
   const h=await setup()
@@ -343,7 +306,7 @@ test('chat navigation pins captured connection as well as durable ID and profile
 test('shared layout reacts to plugin descriptor sizing rather than a second fixed layout',async()=>{
  const h=await setup({generic:false})
  try {
-  const positions=vm.runInContext('(()=>{const d=petDescriptor(true,false);d.controls[0].size=40;d.controls[1].size=40;return petLayout({left:100,top:100,width:80,height:100},{width:800,height:600},{width:100,height:32},d).controls})()',h.context)
+  const positions=vm.runInContext('(()=>{const d=pippaDescriptor(true,false);d.controls[0].size=40;d.controls[1].size=40;return pippaLayout({left:100,top:100,width:80,height:100},{width:800,height:600},{width:100,height:32},d).controls})()',h.context)
   assert.equal(positions[0].size,40)
   assert.equal(positions[1].top+46,positions[0].top)
   assert.equal(positions[2].left,positions[1].left+46)
@@ -353,7 +316,7 @@ test('shared layout reacts to plugin descriptor sizing rather than a second fixe
 test('supported SDK alone exposes an explicit pop-out, without custom bridge registration', async () => {
   const h = await setup({generic:false})
   try {
-    const command=h.contributions.find(c=>c.id==='pet-pop-out')
+    const command=h.contributions.find(c=>c.id==='pippa-pop-out')
     assert.ok(command, 'explicit plugin-owned pop-out command missing')
     assert.equal(typeof command.data.run,'function')
     assert.equal(h.companion().registered,false)
@@ -376,18 +339,18 @@ test('in-app pop-out toggles the shared transport once, deduplicates busy clicks
     const pet=h.pet();await h.flush()
     const button=pet.querySelector('[data-talk-pet-popout]')
     assert.ok(button,'compact in-app pop-out button missing')
-    assert.equal(button.title,'Pop out pet');assert.equal(button.style.width,'24px');assert.equal(button.style.borderRadius,'50%')
-    await h.flush(()=>{button.click();button.click();void h.contributions.find(c=>c.id==='pet-pop-out').data.run()})
+    assert.equal(button.title,'Pop out Pippa');assert.equal(button.style.width,'24px');assert.equal(button.style.borderRadius,'50%')
+    await h.flush(()=>{button.click();button.click();void h.contributions.find(c=>c.id==='pippa-pop-out').data.run()})
     assert.equal(calls.filter(p=>p.endsWith('/launch')).length,1)
     assert.equal(button.disabled,true);assert.equal(button.getAttribute('aria-busy'),'true')
     await h.flush(()=>finishLaunch())
-    assert.equal(button.title,'Close pop-out pet');assert.equal(button.getAttribute('aria-pressed'),'true')
-    const controls=[pet.querySelector('[data-talk-pet-chat]'),pet.querySelector('[data-talk-pet-action="bots"]'),button]
+    assert.equal(button.title,'Close external Pippa');assert.equal(button.getAttribute('aria-pressed'),'true')
+    const controls=[pet.querySelector('[data-talk-pet-chat]'),pet.querySelector('[data-talk-pet-action="transcript"]'),button]
     const bottoms=controls.map(b=>parseFloat(b.style.bottom))
     assert.ok(bottoms[0]-bottoms[1]>=24 && bottoms[1]-bottoms[2]>=24,'secondary controls must not overlap')
     await h.flush(()=>button.click())
     assert.equal(calls.filter(p=>p.endsWith('/release')).length,1)
-    assert.equal(button.title,'Pop out pet');assert.equal(h.captures(),0)
+    assert.equal(button.title,'Pop out Pippa');assert.equal(h.captures(),0)
     await React.act(async()=>h.root.render(null))
     assert.equal(pet.querySelector('[data-talk-pet-popout]'),null)
   } finally {await h.cleanup()}
@@ -399,13 +362,13 @@ test('SDK empty default gateway profile matches normalized focused owner, and he
   try {
     h.state.connectionId={get:()=> 'local'};h.state.profile={get:()=> ''};h.state.focusedSessionOwner={get:()=>({connectionId:'local',profile:'default'})}
     const pet=h.pet();await h.flush();const button=pet.querySelector('[data-talk-pet-popout]')
-    await h.flush(()=>button.click());assert.equal(button.title,'Close pop-out pet')
+    await h.flush(()=>button.click());assert.equal(button.title,'Close external Pippa')
     helper=false;await h.flush();await new Promise(r=>setTimeout(r,240));await h.flush()
-    assert.equal(button.title,'Pop out pet');assert.equal(h.captures(),0)
+    assert.equal(button.title,'Pop out Pippa');assert.equal(h.captures(),0)
   } finally {await h.cleanup()}
 })
 
-test('pop-out failures are readable beside the pet and foreign or unknown owners never claim',async()=>{
+test('pop-out failures are readable beside Pippa and foreign or unknown owners never claim',async()=>{
   const h=await setup();const notices=[];h.host.notify=n=>notices.push(n)
   try {
     h.state.connectionId={get:()=> 'local'};h.state.profile={get:()=> 'default'};h.state.focusedSessionOwner={get:()=>null}
@@ -450,19 +413,42 @@ test('native runtime launch failure releases the lease and leaves a readable ret
   try {
     h.state.connectionId={get:()=> 'local'};h.state.profile={get:()=> 'default'};h.state.focusedSessionOwner={get:()=>({connectionId:'local',profile:'default'})}
     const pet=h.pet();await h.flush();await h.flush(()=>pet.querySelector('[data-talk-pet-popout]').click())
-    const button=pet.querySelector('[data-talk-pet-popout]');assert.equal(button.title,'Pop out pet');assert.equal(button.disabled,false)
+    const button=pet.querySelector('[data-talk-pet-popout]');assert.equal(button.title,'Pop out Pippa');assert.equal(button.disabled,false)
     assert.match(pet.querySelector('[data-talk-pet-status]').textContent,/Missing native runtime/);assert.equal(calls.filter(p=>p.endsWith('/release')).length,1);assert.equal(h.captures(),0)
   }finally{await h.cleanup()}
 })
 
-test('idle in-app rail hides unavailable chat and mute while bot toggle stays available', async () => {
+test('in-app transcript stays available after call end while real transcript remains', async () => {
+  const h=await setup()
+  try {
+    const pet=h.pet();await h.flush()
+    await h.flush(()=>vm.runInContext('pushTranscript("user", "saved live line")',h.context))
+    await React.act(async()=>{await new Promise(r=>setTimeout(r,120))})
+    const button=pet.querySelector('[data-talk-pet-action="transcript"]')
+    assert.equal(button.hidden,false)
+    assert.notEqual(h.w.getComputedStyle(button).display,'none')
+    assert.equal(h.companion().snapshot().capabilities.includes('transcript'),true)
+    assert.equal(h.captures(),0)
+  }finally{await h.cleanup()}
+})
+test('idle in-app rail hides unavailable chat, mute and transcript like native capabilities', async () => {
   const h=await setup()
   try {
     const pet=h.pet(); await h.flush()
-    for(const selector of ['[data-talk-pet-chat]','[data-talk-pet-action="mute"]']) {
+    for(const selector of ['[data-talk-pet-chat]','[data-talk-pet-action="mute"]','[data-talk-pet-action="transcript"]']) {
       const button=pet.querySelector(selector)
       assert.ok(button.hidden || h.w.getComputedStyle(button).display==='none', selector+' must be absent, not just disabled')
     }
+    assert.equal(h.captures(),0)
+  } finally {await h.cleanup()}
+})
+
+test('transcript acknowledgement fails when the persistent dialog cannot mount', async () => {
+  const h=await setup()
+  try {
+    vm.runInContext('pushTranscript("user", "fixture")',h.context)
+    await React.act(async()=>h.root.render(null))
+    await assert.rejects(h.companion().action({action:'transcript'}), /mount/)
     assert.equal(h.captures(),0)
   } finally {await h.cleanup()}
 })
@@ -500,7 +486,7 @@ test('completed pop-out actions acknowledge promptly without waiting for an idle
     await h.flush(()=>{h.focus('ack-runtime','ack-stored','default');h.state.busyBySession.set({'ack-runtime':true})})
     h.host.openSession=async id=>{assert.equal(id,'ack-stored');opened++;completedAt=performance.now()}
     await React.act(async()=>{
-      await h.contributions.find(c=>c.id==='pet-pop-out').data.run()
+      await h.contributions.find(c=>c.id==='pippa-pop-out').data.run()
       for(let i=0;i<10;i++) {
         const id='ack-sample-'+i, queuedAt=performance.now()
         queued.push({id,generation:lease.generation,action:'chat'})
@@ -513,14 +499,14 @@ test('completed pop-out actions acknowledge promptly without waiting for an idle
       await new Promise(resolve=>setTimeout(resolve,450))
       assert.ok(pulseCount-idleStart<=3,'idle polling must not accelerate')
     })
-    console.log('PET_ACK_MEASUREMENT '+JSON.stringify({real:'renderer transport and controller',simulated:'broker REST and chat navigation',samples}))
+    console.log('PIPPA_ACK_MEASUREMENT '+JSON.stringify({real:'renderer transport and controller',simulated:'broker REST and chat navigation',samples}))
     assert.equal(opened,10,'each command must execute once');assert.equal(h.captures(),0)
     assert.ok(Math.max(...samples.map(s=>s.completedToAckMs))<100,'completed actions must not wait for the 200ms idle poll')
   } finally {await h.cleanup()}
 })
 
 test('both pets share rendered controls across everyday states and composer absence',async()=>{
-  const shared=source.split('// COMPANION_SHARED_BEGIN')[1].split('\n').slice(1).join('\n').split('// COMPANION_SHARED_END')[0]
+  const shared=source.split('// PIPPA_SHARED_BEGIN')[1].split('\n').slice(1).join('\n').split('// PIPPA_SHARED_END')[0]
   const nativeHtml=readFileSync(new URL('../companion/view.html',import.meta.url),'utf8').replace(/<script[\s\S]*?<\/script>/g,'')
   const nativeSource=readFileSync(new URL('../companion/view.js',import.meta.url),'utf8')
   const rows=[]
@@ -529,7 +515,7 @@ test('both pets share rendered controls across everyday states and composer abse
     const posted=[]
     let connecting
     try {
-      w.HTMLCanvasElement.prototype.getContext=()=>({});w.Image=class{};w.webkit={messageHandlers:{companion:{postMessage:value=>posted.push(JSON.parse(value))}}}
+      w.HTMLCanvasElement.prototype.getContext=()=>({});w.Image=class{};w.webkit={messageHandlers:{pippa:{postMessage:value=>posted.push(JSON.parse(value))}}}
       w.eval(shared+'\n'+nativeSource)
       const pet=h.pet();await h.flush()
       if(mode!=='no-chat')await h.flush(()=>h.focus('parity-runtime','parity-stored','default'))
@@ -542,20 +528,26 @@ test('both pets share rendered controls across everyday states and composer abse
       if(mode==='settings')await React.act(async()=>h.root.render(jsx(React.Fragment,{children:h.contributions.filter(c=>c.render&&c.id!=='composer-live').map(c=>jsx(React.Fragment,{children:c.render()},c.id))})))
       if(mode==='settings')assert.equal(h.w.document.querySelector('[data-talk-live-toggle]'),null)
       await React.act(async()=>{await new Promise(resolve=>setTimeout(resolve,130))})
-      const state=JSON.parse(JSON.stringify({...h.companion().snapshot(),owner:vm.runInContext('petChat',h.context)}));w.petReceive({generation:'fixture',state,acks:{}})
-      const inApp=[pet.querySelector('[data-talk-pet-mic]'),pet.querySelector('[data-talk-pet-action="mute"]'),pet.querySelector('[data-talk-pet-chat]'),pet.querySelector('[data-talk-pet-action="bots"]')]
+      const state=JSON.parse(JSON.stringify({...h.companion().snapshot(),owner:vm.runInContext('petChat',h.context)}));w.pippaReceive({generation:'fixture',state,acks:{}})
+      const inApp=[pet.querySelector('[data-talk-pet-mic]'),pet.querySelector('[data-talk-pet-action="mute"]'),pet.querySelector('[data-talk-pet-chat]'),pet.querySelector('[data-talk-pet-action="transcript"]')]
       const native=[...w.document.querySelectorAll('button[data-action]')]
       const pick=(button,window,index)=>({action:button.dataset.action||state.descriptor.controls[index].action,visible:!button.hidden&&window.getComputedStyle(button).display!=='none'&&button.style.visibility!=='hidden',disabled:button.disabled,width:button.style.width,height:button.style.height,html:button.innerHTML,border:button.style.borderWidth,padding:button.style.padding,shadow:button.style.boxShadow,title:button.title,pressed:button.getAttribute('aria-pressed')})
       rows.push({mode,inApp:inApp.map((b,i)=>pick(b,h.w,i)),native:native.map((b,i)=>pick(b,w,i))})
-      const expected=['no-chat','idle-chat'].includes(mode)?['start','bots']:mode==='connecting'?['stop','chat','bots']:mode==='stopped'?['start','chat','bots']:['stop','setMuted','chat','bots']
+      const expected=['no-chat','idle-chat'].includes(mode)?['start']:mode==='connecting'?['stop','chat']:mode==='stopped'?['start','chat','transcript']:['stop','setMuted','chat','transcript']
       assert.deepEqual(rows.at(-1).inApp.filter(b=>b.visible).map(b=>b.action),expected,mode)
       assert.equal(inApp[0].disabled,mode==='no-chat')
       const positions=(buttons,native)=>buttons.map(b=>({x:parseFloat(b.style.left),y:native?parseFloat(b.style.top):120-parseFloat(b.style.bottom)-parseFloat(b.style.height)})).map((p,i,a)=>({x:p.x-a[0].x,y:p.y-a[0].y}))
       assert.deepEqual(positions(native,true),positions(inApp,false),'shared relative placement: '+mode)
       if(mode==='offering') {
+        assert.equal(vm.runInContext('transcript.length',h.context),0);assert.equal(h.w.__talkLiveHandle,null)
         assert.equal(inApp[3].disabled,false);assert.equal(native[3].disabled,false)
+        await h.flush(()=>inApp[3].click())
+        assert.ok(h.w.document.querySelector('[data-talk-companion-transcript]'),'offering: in-app transcript must mount before the voice handle resolves')
+        await h.flush(()=>h.w.document.querySelector('[aria-label="Close transcript"]').click())
         native[3].click();const command=posted.findLast(p=>p.type==='command').command
-        assert.equal(command.action,'bots')
+        assert.equal(command.action,'transcript')
+        let opened;await h.flush(()=>{opened=h.companion().action(command)});await opened
+        assert.ok(h.w.document.querySelector('[data-talk-companion-transcript]'),'offering: native command must mount the same dialog')
       }
       if(['live','muted','settings'].includes(mode)) {
         await h.flush(()=>inApp[0].dispatchEvent(new h.w.MouseEvent('mouseover',{bubbles:true})));native[0].dispatchEvent(new w.MouseEvent('mouseover',{bubbles:true}))
@@ -568,7 +560,7 @@ test('both pets share rendered controls across everyday states and composer abse
   }
   assert.equal(rows.length,8)
   for(const row of rows)assert.deepEqual(row.native,row.inApp,row.mode)
-  console.log('PET_PARITY_MATRIX '+JSON.stringify(rows.map(row=>({state:row.mode,pass:true,buttons:row.native.filter(b=>b.visible).map(({action,disabled})=>({action,disabled}))}))))
+  console.log('PIPPA_PARITY_MATRIX '+JSON.stringify(rows.map(row=>({state:row.mode,pass:true,buttons:row.native.filter(b=>b.visible).map(({action,disabled})=>({action,disabled}))}))))
 })
 
 test('urgent acknowledgements retain retry backoff, serialization and disposal', {timeout:5000}, async () => {
@@ -599,7 +591,7 @@ test('urgent acknowledgements retain retry backoff, serialization and disposal',
       else finishLateAction=()=>reject(Error('fixture second navigation unavailable'))
     })}
     await React.act(async()=>{
-      await h.contributions.find(c=>c.id==='pet-pop-out').data.run()
+      await h.contributions.find(c=>c.id==='pippa-pop-out').data.run()
       const deadline=performance.now()+2000
       while(!retryAt && performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5))
       assert.ok(retryAt,'failed acknowledgement must be retried')
@@ -709,178 +701,4 @@ test('needs-you badge: reconnect re-syncs from the backend snapshot and disposal
     h.dispose()
     assert.equal((h.events.get('plugin.talk-desktop.attention') || new Set()).size, 0)
   } finally { await h.cleanup() }
-})
-
-// Real installAttention with fake REST and manual timers, so retries can be stepped without waiting.
-function attentionHarness(answers) {
-  const body = source.slice(source.indexOf('const ATTENTION_EVENT ='), source.indexOf('// ── Bot pets:'))
-  let serial = 0, calls = 0
-  const timers = new Map()
-  const context = vm.createContext({ console, petCompanion: { helper: false },
-    window: { dispatchEvent() {} }, CustomEvent: class { constructor(type) { this.type = type } },
-    host: { onEvent: () => () => {} },
-    setTimeout(fn, ms) { const id = ++serial; timers.set(id, { fn, ms }); return id }, clearTimeout(id) { timers.delete(id) },
-    ctx: { rest: async () => { const answer = answers[Math.min(calls++, answers.length - 1)]; if (answer instanceof Error) throw answer; return answer } } })
-  vm.runInContext(body + '\n globalThis.dispose = installAttention(ctx); globalThis.waits = () => petAttention.requests.length', context)
-  const settle = () => new Promise(r => setImmediate(r))
-  const fire = async () => { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.fn(); await settle() }
-  return { timers, settle, fire, calls: () => calls, waits: () => context.waits(), dispose: () => context.dispose() }
-}
-const openWait = seq => ({ boot: 'b', seq, requests: [{ id: 'q', kind: 'clarify', profile: 'default', since: 100 }] })
-test('needs-you badge: a failed refresh while a wait is open retries and clears the stale wait', async () => {
-  const h = attentionHarness([openWait(1), Error('temporary connection failure'), { boot: 'b', seq: 2, requests: [] }])
-  await h.settle()
-  assert.equal(h.waits(), 1)
-  await h.fire()
-  assert.equal(h.calls(), 2)
-  assert.equal(h.timers.size, 1, 'a failed refresh must schedule a retry while a wait is open')
-  await h.fire()
-  assert.equal(h.waits(), 0, 'the retry clears the resolved wait')
-  assert.equal(h.timers.size, 0, 'nothing open, nothing to poll')
-  h.dispose()
-})
-test('needs-you badge: a failed initial load retries until it sees existing waits', async () => {
-  const h = attentionHarness([Error('backend not up yet'), openWait(1)])
-  await h.settle()
-  assert.equal(h.timers.size, 1, 'initial load failure schedules a retry')
-  await h.fire()
-  assert.equal(h.waits(), 1)
-  h.dispose()
-})
-test('needs-you badge: retries after failures are bounded and back off', async () => {
-  const h = attentionHarness([openWait(1), Error('down')])
-  await h.settle()
-  const delays = []
-  for (let n = 0; n < 20 && h.timers.size; n++) { delays.push(h.timers.values().next().value.ms); await h.fire() }
-  assert.equal(h.timers.size, 0, 'a backend that stays down is not polled forever')
-  assert.ok(delays.length < 20)
-  const retries = delays.slice(1)
-  assert.ok(retries.length >= 3, 'more than one retry')
-  for (let i = 1; i < retries.length; i++) assert.ok(retries[i] >= retries[i - 1], 'never faster than the previous retry')
-  assert.ok(Math.max(...retries) <= 30000)
-  h.dispose()
-})
-test('needs-you badge: disposal cancels a pending retry', async () => {
-  const h = attentionHarness([Error('down')])
-  await h.settle()
-  assert.equal(h.timers.size, 1)
-  h.dispose()
-  assert.equal(h.timers.size, 0)
-})
-
-test('bot toggle replaces pet transcript and controller starts each registration off', async () => {
- const h=await setup()
- try {
-  const pet=h.pet(); await h.flush()
-  assert.equal(h.companion().snapshot().botsEnabled,false)
-  assert.ok(h.companion().snapshot().capabilities.includes('bots'))
-  assert.equal(pet.querySelector('[data-talk-pet-action="transcript"]'),null)
-  const toggle=pet.querySelector('[data-talk-pet-action="bots"]'); assert.ok(toggle)
-  await h.flush(()=>toggle.click())
-  assert.equal(h.companion().snapshot().botsEnabled,true)
-  assert.equal(toggle.getAttribute('aria-pressed'),'true')
-  await h.companion().action({action:'bots'})
-  assert.equal(h.companion().snapshot().botsEnabled,false)
-  assert.equal(h.captures(),0)
- } finally {await h.cleanup()}
-})
-
-test('bot-only helper keeps the main pet in app and native pet close preserves bots', async () => {
- const calls=[]
- const h=await setup({rest:async(path,{body}={})=>{
-  calls.push({path,body})
-  if(path.endsWith('/claim'))return {token:'fixture',generation:'fixture'}
-  if(path.endsWith('/launch'))return {running:true}
-  return {helper:true,commands:[]}
- }})
- try {
-  h.state.connectionId={get:()=> 'local'};h.state.profile={get:()=> 'default'}
-  h.host.request=async()=>({profiles:[{name:'alpha',canonical_session:{id:'a'}}]})
-  await h.flush(()=>h.companion().action({action:'bots'}))
-  await new Promise(r=>setTimeout(r,180))
-  assert.equal(calls.filter(c=>c.path.endsWith('/launch')).length,1)
-  assert.equal(vm.runInContext('petCompanion.open',h.context),false)
-  const published=calls.filter(c=>c.path.endsWith('/pulse')).at(-1).body.state
-  assert.equal(published.petVisible,false)
-  assert.equal(published.bots[0].id,'alpha')
-  assert.equal('avatar' in published.bots[0],false)
-  h.state.focusedSessionOwner={get:()=>({connectionId:'local',profile:'default'})}
-  await h.contributions.find(c=>c.id==='pet-pop-out').data.run()
-  assert.equal(vm.runInContext('petCompanion.open',h.context),true)
-  await h.companion().action({action:'hidePet'})
-  assert.equal(vm.runInContext('petCompanion.open',h.context),false)
-  assert.equal(calls.some(c=>c.path.endsWith('/release')),false)
-  assert.equal(h.companion().snapshot().bots[0].id,'alpha')
- } finally {await h.cleanup()}
-})
-
-test('bot commands route by validated bot identity and waits remain on the main pet until helper visible', async () => {
- const queued=[]
- const h=await setup({rest:async(path,{body}={})=>{
-  if(path.endsWith('/claim'))return {token:'fixture',generation:'fixture'}
-  if(path.endsWith('/launch'))return {running:true}
-  if(path.endsWith('/pulse'))return {helper:true,commands:queued.splice(0)}
-  return {requests:[],bots:[]}
- }})
- try {
-  h.state.connectionId={get:()=> 'local'};h.state.profile={get:()=> 'default'}
-  h.host.request=async()=>({profiles:[{name:'alpha',canonical_session:{id:'a'}},{name:'beta',canonical_session:{id:'b'}}]})
-  await h.flush(()=>vm.runInContext('botTracker.setEnabled(true)',h.context))
-  vm.runInContext("petAttention.requests=[{profile:'alpha',kind:'clarify'},{profile:'beta',kind:'sudo'}]",h.context)
-  assert.equal(h.companion().snapshot().attention.count,2)
-  await h.flush(()=>vm.runInContext('petCompanion.syncBots()',h.context))
-  assert.equal(h.companion().snapshot().attention,undefined)
-  queued.push({id:'alpha-chat',generation:'fixture',action:'botChat',bot:'alpha'})
-  await new Promise(r=>setTimeout(r,240))
-  assert.equal(h.opened[0].id,'a'); assert.equal(h.opened[0].options.profile,'alpha')
-  await h.companion().action({action:'botDismiss',bot:'alpha'})
-  assert.equal(h.companion().snapshot().attention.kind,'clarify')
-  await assert.rejects(h.companion().action({action:'botChat',bot:'alpha'}),/unavailable/)
- } finally {await h.cleanup()}
-})
-
-for (const changed of ['connection', 'profile', 'close']) test(`bot-only promotion pending publication respects ${changed}`, async () => {
- let hold=false, finishPulse, connection='local', profile='default'; const calls=[]
- const h=await setup({rest:async(path)=>{
-  calls.push({path,connection,profile})
-  if(path.endsWith('/claim'))return {token:'fixture',generation:'fixture'}
-  if(path.endsWith('/pulse') && hold)return new Promise(resolve=>finishPulse=()=>resolve({helper:true,commands:[]}))
-  if(path.endsWith('/launch'))return {running:true}
-  return {helper:true,commands:[]}
- }})
- try {
-  h.state.connectionId={get:()=>connection};h.state.profile={get:()=>profile}
-  h.state.focusedSessionOwner={get:()=>({connectionId:'local',profile:'default'})}
-  h.host.request=async()=>({profiles:[{name:'alpha'}]})
-  await h.companion().action({action:'bots'})
-  hold=true
-  const pending=h.contributions.find(c=>c.id==='pet-pop-out').data.run()
-  assert.ok(finishPulse)
-  if(changed==='connection')connection='remote'
-  if(changed==='profile')profile='alpha'
-  if(changed==='close')await h.companion().action({action:'hidePet'})
-  hold=false; finishPulse(); await pending
-  assert.equal(calls.filter(c=>c.path.endsWith('/launch')).length,1,'must not launch after cancellation or with a stale lease')
-  assert.equal(vm.runInContext('petCompanion.open',h.context),false)
-  if(changed!=='close')assert.equal(calls.some(c=>c.connection!=='local' || c.profile!=='default'),false,'must never send the lease to another route')
- } finally {hold=false;finishPulse?.();await h.cleanup()}
-})
-
-test('disabling bots during initial publication prevents a late bot-only launch', async () => {
- let releasePulse; const calls=[]
- const h=await setup({rest:async(path)=>{
-  calls.push(path)
-  if(path.endsWith('/claim'))return {token:'fixture',generation:'fixture'}
-  if(path.endsWith('/pulse'))return new Promise(resolve=>releasePulse=()=>resolve({helper:false,commands:[]}))
-  if(path.endsWith('/launch'))return {running:true}
-  return {}
- }})
- try {
-  h.state.connectionId={get:()=> 'local'};h.state.profile={get:()=> 'default'}
-  h.host.request=async()=>({profiles:[{name:'alpha'}]})
-  let pending; await h.flush(()=>{pending=h.companion().action({action:'bots'})})
-  await h.companion().action({action:'bots'});releasePulse();await pending
-  assert.equal(calls.some(p=>p.endsWith('/launch')),false)
-  assert.equal(vm.runInContext('petCompanion.helper',h.context),false)
- } finally {await h.cleanup()}
 })

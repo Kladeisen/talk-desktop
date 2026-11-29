@@ -104,8 +104,8 @@ def test_bot_window_scales_page_window_shape_and_drag_box(size):
     boxes = []
     runtime['Gdk'].Display = SimpleNamespace(get_default=lambda: SimpleNamespace(get_monitor_at_window=lambda win: SimpleNamespace(get_geometry=lambda: SimpleNamespace(width=1920, height=1080))))
     runtime['GtkLayerShell'].get_margin = lambda win, edge: 80
-    runtime['cursor_position'] = lambda: (0, 0)
-    runtime['drag_margins'] = lambda *args: boxes.append(args[5]) or (0, 0)
+    runtime['drag_begin'] = lambda *args: {'start': True}
+    runtime['drag_follow'] = lambda layer, win, drag, pet: boxes.append(pet)
     surface.win.get_allocated_width = lambda: round(280 * f); surface.win.get_allocated_height = lambda: round(240 * f)
     surface.dispatch({'type': 'drag', 'phase': 'start'}); surface.dispatch({'type': 'drag', 'phase': 'move'})
     assert boxes[-1] == pytest.approx((90 * f, 90 * f, 186 * f, 194 * f))
@@ -130,7 +130,7 @@ def test_helper_resizes_the_pop_out_and_every_bot_window_and_resets_bot_spots_on
         def resize(self, size): calls.append(('bot', size))
         def place(self): calls.append(('place',))
     web = SimpleNamespace(evaluate_javascript=lambda *args: None, set_size_request=lambda w, h: calls.append(('main', w, h)))
-    namespace = dict(stopping=threading.Event(), web=web, win=SimpleNamespace(show_all=lambda: None, hide=lambda: None, resize=lambda w, h: None, get_window=lambda: None), bot_windows={}, BotWindow=Surface,
+    namespace = dict(main_monitor=None, stopping=threading.Event(), web=web, win=SimpleNamespace(show_all=lambda: None, hide=lambda: None, resize=lambda w, h: None, get_window=lambda: None), bot_windows={}, BotWindow=Surface,
                      json=json, send_bot=lambda value: None, ready=True, sprites={}, main_sprite=None, main_size=None, bot_reset=None,
                      scaled_window=platform.scaled_window, PET_BOX=(140, 80, 293.6, 246.4), keep_reachable=platform.keep_reachable, GtkLayerShell=None, Gdk=None)
     evaluate = helper_evaluate(namespace)
@@ -183,7 +183,7 @@ def test_pop_out_dragged_to_an_edge_stays_reachable_after_a_resize(cursor, size)
     layer = Layer()
     layer.margins[1], layer.margins[2] = platform.drag_margins((80, 80), (0, 0), cursor, MONITOR, (width, height), pet)
     assert min(visible(layer.margins, (width, height), pet)) >= 39.5
-    namespace = dict(main_size=100, bot_reset=0, PET_BOX=pet, scaled_window=platform.scaled_window, keep_reachable=platform.keep_reachable, bot_windows={},
+    namespace = dict(main_monitor=None, main_size=100, bot_reset=0, PET_BOX=pet, scaled_window=platform.scaled_window, keep_reachable=platform.keep_reachable, bot_windows={},
                      GtkLayerShell=layer, Gdk=GDK, web=SimpleNamespace(set_size_request=lambda *a: None), win=SimpleNamespace(resize=lambda *a: None, get_window=lambda: object()))
     source = ast.parse((ROOT / 'companion/native_helper.py').read_text())
     exec(compile(ast.Module(body=[n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == 'resize_main'], type_ignores=[]), '<resize-main>', 'exec'), namespace)
@@ -270,7 +270,7 @@ def test_reset_bot_positions_puts_resized_desktop_bots_on_screen(monitor, size):
     for bot in bots:  # dragged anywhere first
         layer.margins[bot.win, 1], layer.margins[bot.win, 2] = 5, 600
     platform = load('sizes_platform6', 'companion/native_platform.py')
-    namespace = dict(main_size=100, bot_reset=0, PET_BOX=platform.scaled_window(100)[2], scaled_window=platform.scaled_window,
+    namespace = dict(main_monitor=None, main_size=100, bot_reset=0, PET_BOX=platform.scaled_window(100)[2], scaled_window=platform.scaled_window,
                      keep_reachable=platform.keep_reachable, bot_windows={'bot%d' % i: bot for i, bot in enumerate(bots)})
     source = ast.parse((ROOT / 'companion/native_helper.py').read_text())
     exec(compile(ast.Module(body=[n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == 'resize_main'], type_ignores=[]), '<reset>', 'exec'), namespace)

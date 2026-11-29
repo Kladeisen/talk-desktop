@@ -19,6 +19,8 @@ Routes (mounted at /api/plugins/talk-desktop/):
   POST /codexlive/stop      → {threadId} → stop the Codex Live realtime session
   GET  /hermeslive/status   → can Hermes' own GPT-Live start here (no key, a reason when not)
   POST /hermeslive/session  → {profile?, offer(SDP), history?} → answer SDP via tools.voice_live
+  GET  /socket/status       → Grok / Gemini: key configured (env name only), model, voices
+  POST /socket/session      → {provider: grok|gemini, profile?, voice?} → ws URL + short-lived token + first message
 
 Only the ephemeral secret goes to the Desktop renderer; OAuth never leaves the VPS.
 """
@@ -261,8 +263,12 @@ def _send_to_chat_tool() -> dict:
     }
 
 
-def _mint_for(profile: str | None, voice: str, allow_chat: bool = True, language: str = "en", ask_before_chat: bool = False):
-    """Mint with bot identity, or host identity when no profile is requested."""
+def _mint_for(profile: str | None, voice: str, allow_chat: bool = True, language: str = "en", ask_before_chat: bool = False,
+              provider: str = "openai"):
+    """Mint with bot identity, or host identity when no profile is requested.
+
+    Socket providers (grok, gemini) take the same instructions and tools but mint their own token:
+    for them this returns ({"instructions", "tools"}, None) and never touches OpenAI auth."""
     # Desktop routes default confirmation on; direct callers retain legacy behavior.
     tools = talk_tools.default_talk_tools()
     if allow_chat:
@@ -302,6 +308,8 @@ def _mint_for(profile: str | None, voice: str, allow_chat: bool = True, language
             f"\n\nIDENTITY: You are {name}. If asked who you are, "
                 f"answer as {name} in that role — never say you are Hermes, a model, or a generic assistant."
         )
+    if provider != "openai":
+        return {"instructions": instructions, "tools": tools}, None
     auth = talk_auth.resolve_auth()
     descriptor = talk_wire.mint_ephemeral_session(
         auth_token=auth.token,
@@ -1230,4 +1238,91 @@ if router is not None:
                 "botName": _bot_display_name(profile) if profile else "Hermes",
                 "sessionId": str((result.get("session") or {}).get("id") or ""),
                 "answer": str((result.get("transport") or {}).get("sdp") or "")}
+
+
+# ── Socket engines: xAI Grok Voice and Gemini Live (dashboard/socket_voice.py) ──
+
+def _socket_voice():
+    import importlib.util
+    name = "talk_desktop_socket_voice"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, _PLUGIN_ROOT / "dashboard" / "socket_voice.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def _env_lookup(name: str) -> str | None:
+    """A secret from the active profile scope: Hermes' scope-aware reader (environ, then .env)."""
+    try:
+        from hermes_cli.config import get_env_value
+    except ImportError:
+        return os.environ.get(name)
+    return get_env_value(name)
+
+
+def _socket_key_state(sv, provider: str) -> dict:
+    try:
+        _, name = sv.resolve_key(provider, _env_lookup)
+        return {"available": True, "keyName": name}
+    except sv.SocketVoiceError as exc:
+        return {"available": False, "reason": str(exc).split(": ", 1)[-1]}
+
+
+if router is not None:
+    @router.get("/socket/status")
+    async def socket_status() -> dict:
+        """Per provider: whether a key is configured (its env name, never its value) and the voices."""
+        sv = _socket_voice()
+        out = {}
+        for provider in sv.PROVIDERS:
+            state = await asyncio.to_thread(_socket_key_state, sv, provider)
+            out[provider] = {**state, "model": sv.resolve_model(provider, _talk_settings()),
+                             "voices": list(sv.GROK_VOICES if provider == "grok" else sv.GEMINI_VOICES)}
+        return {"ok": True, **out}
+
+    @router.post("/socket/session")
+    async def socket_session(request: Request) -> dict:
+        """{provider, profile?, voice?, allowChat?, askBeforeChat?} → socket URL + short-lived token + first message."""
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        sv = _socket_voice()
+        try:
+            provider = sv.check_provider(body.get("provider"))
+        except sv.SocketVoiceError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+        profile = str(body.get("profile") or "").strip() or None
+        if profile and _profile_home(profile) is None:
+            raise HTTPException(status_code=400, detail=f"profile '{profile}' does not exist")
+        allow_chat = bool(body.get("allowChat", True))
+        ask_before_chat = body.get("askBeforeChat", True) is not False
+        voice = sv.resolve_voice(provider, body.get("voice"))
+        model = sv.resolve_model(provider, _talk_settings())
+
+        def _do():
+            import httpx
+            with _owner_scope(profile):
+                key, _ = sv.resolve_key(provider, _env_lookup)
+            with _MINT_LOCK:
+                if profile:
+                    orig = talk_config.get_hermes_home
+                    talk_config.get_hermes_home = lambda: _profile_home(profile)
+                    try:
+                        prompt, _ = _mint_for(profile, voice, allow_chat, "en", ask_before_chat, provider=provider)
+                    finally:
+                        talk_config.get_hermes_home = orig
+                else:
+                    prompt, _ = _mint_for(None, voice, allow_chat, "en", ask_before_chat, provider=provider)
+            return sv.build_session(provider, key=key, instructions=prompt["instructions"], tools=prompt["tools"],
+                                    voice=voice, model=model, post=httpx.post)
+
+        try:
+            session = await asyncio.to_thread(_do)
+        except sv.SocketVoiceError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from None
+        return {"ok": True, "engine": provider, "profile": profile,
+                "botName": _bot_display_name(profile) if profile else "Hermes", **session}
 

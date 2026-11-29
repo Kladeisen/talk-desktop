@@ -242,7 +242,7 @@ test('bot lines in Hermes\u2019 pet bubble are off unless switched on', async ()
 test('a remote backend draws bot pets inside Hermes even when its own system supports desktop windows', async () => {
   const h = await setup({ desktopWindows: true })
   try {
-    h.run("host.state.connectionId.set('hermes-thinkpad')")
+    h.run("host.state.connectionId.set('remote-host')")
     await h.botsOn()
     assert.equal(h.run('petBotsOnDesktop()'), false, 'no helper can be spawned on another machine')
     assert.equal(h.pets().length, 1)
@@ -289,13 +289,13 @@ function hostBridge(log, { hostWindows = true, commands = [], servePetSheet = fa
 
 test('a remote chat gets desktop bot windows hosted by this machine', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge: hostBridge(log, { commands: [{ id: 'cmd-1', action: 'botChat', bot: 'alpha' }] }) })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge: hostBridge(log, { commands: [{ id: 'cmd-1', action: 'botChat', bot: 'alpha' }] }) })
   try {
     await h.settle(8)
     await h.botsOn()
     for (let n = 0; n < 4; n++) { await h.settle(10); await new Promise(r => setTimeout(r, 5)) }
     const claim = log.find(c => c.path.endsWith('/companion/claim'))
-    assert.equal(JSON.stringify(claim.body), JSON.stringify({ connection: 'hermes-thinkpad', profile: 'default', host: 'renderer' }))
+    assert.equal(JSON.stringify(claim.body), JSON.stringify({ connection: 'remote-host', profile: 'default', host: 'renderer' }))
     assert.equal(h.run('petBotsOnDesktop()'), true, 'the remote chat renders on this machine')
     assert.equal(h.pets().length, 0, 'nothing is drawn inside the Hermes window')
     const pulses = log.filter(c => c.path.endsWith('/companion/pulse'))
@@ -315,7 +315,7 @@ test('a remote chat gets desktop bot windows hosted by this machine', async () =
 
 test('a remote chat falls back to in-window pets when this machine cannot host windows', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge: hostBridge(log, { hostWindows: false }) })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge: hostBridge(log, { hostWindows: false }) })
   try {
     await h.settle(8)
     await h.botsOn()
@@ -327,7 +327,7 @@ test('a remote chat falls back to in-window pets when this machine cannot host w
 
 test('choosing Inside Hermes on a remote chat never takes a host lease', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', store: { 'botPlacement.v1': 'inapp' }, bridge: hostBridge(log) })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', store: { 'botPlacement.v1': 'inapp' }, bridge: hostBridge(log) })
   try {
     await h.settle(8)
     await h.botsOn()
@@ -344,7 +344,7 @@ test('an older local backend that cannot host renderer leases keeps bot pets ins
     if (request.path.endsWith('/companion/capabilities')) return { desktopWindows: true, platform: 'linux', reason: '' }  // no rendererHost
     return {}
   }
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge })
   try {
     await h.settle(8)
     await h.botsOn()
@@ -356,7 +356,7 @@ test('an older local backend that cannot host renderer leases keeps bot pets ins
 
 test('a remote chat also pops the main pet out through this machine', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge: hostBridge(log, { commands: [{ id: 'cmd-bots', action: 'bots' }] }) })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge: hostBridge(log, { commands: [{ id: 'cmd-bots', action: 'bots' }] }) })
   try {
     await h.settle(8)
     await h.botsOn()
@@ -386,7 +386,7 @@ test('an image this backend refuses is not retried on every poll', async () => {
     if (request.path.endsWith('/companion/host/image')) throw new Error('413 Image too large')
     return {}
   }
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge })
   try {
     await h.settle(8); await h.botsOn()
     for (let n = 0; n < 6; n++) { await h.settle(10); await new Promise(r => setTimeout(r, 5)) }
@@ -402,7 +402,7 @@ test('a hosted pop-out that cannot open gives the in-app pet back', async () => 
     if (request.path.endsWith('/companion/pulse')) return { generation: 'g', commands: [], helper: false }
     return {}
   }
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge })
   try {
     await h.settle(8); await h.botsOn()
     h.run('petCompanion.open = true')
@@ -414,7 +414,7 @@ test('a hosted pop-out that cannot open gives the in-app pet back', async () => 
 
 test('a backend without the pet sheet route reports it instead of throwing', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge: hostBridge(log), failPetSprite: true })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge: hostBridge(log), failPetSprite: true })
   try {
     await h.settle(8)
     h.run('petCompanion.wantPopOut = true')
@@ -428,7 +428,7 @@ test('a backend without the pet sheet route reports it instead of throwing', asy
 
 test('a sheet request that never answers does not hide the pet or wedge the loop', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge: hostBridge(log), hangPetSprite: true })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge: hostBridge(log), hangPetSprite: true })
   try {
     await h.settle(8)
     h.run('HOST_FETCH_MS = 60')
@@ -451,7 +451,7 @@ test('a load-time host probe miss is retried when the pop-out is asked for', asy
     }
     return {}
   }
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge })
   try {
     await h.settle(8)
     assert.equal(h.run('petCompanion.hostWindows'), false, 'the first miss is not final')
@@ -462,7 +462,7 @@ test('a load-time host probe miss is retried when the pop-out is asked for', asy
 
 test('when the chat backend has no sheet route the local copy is used', async () => {
   const log = []
-  const h = await setup({ desktopWindows: true, connection: 'hermes-thinkpad', bridge: hostBridge(log, { servePetSheet: true }), failPetSprite: true })
+  const h = await setup({ desktopWindows: true, connection: 'remote-host', bridge: hostBridge(log, { servePetSheet: true }), failPetSprite: true })
   try {
     await h.settle(8)
     h.run('petCompanion.wantPopOut = true')

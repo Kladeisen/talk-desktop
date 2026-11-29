@@ -12,11 +12,11 @@ import time
 import urllib.request
 
 root=Path(__file__).resolve().parents[1]
-evidence=Path(os.environ.get('PET_VERIFY_EVIDENCE',str(Path.home()/'.hermes/cache/scratch/pet-production/final')))
+evidence=Path(os.environ.get('PIPPA_VERIFY_EVIDENCE',str(Path.home()/'.hermes/cache/scratch/pippa-production/final')))
 evidence.mkdir(parents=True,exist_ok=True)
 boot=evidence/'bootstrap.json';receipt=evidence/'owner.json'
 env={k:v for k,v in os.environ.items() if k not in {'PYTHONPATH','PYTHONHOME'}}
-env.update({'PET_VERIFY_BOOTSTRAP':str(boot),'PET_VERIFY_RECEIPT':str(receipt),'PET_VERIFY_DURATION_MS':'14000','PET_VERIFY_SERVER_SECONDS':'22','HERMES_HOME':str(evidence/'isolated-home')})
+env.update({'PIPPA_VERIFY_BOOTSTRAP':str(boot),'PIPPA_VERIFY_RECEIPT':str(receipt),'PIPPA_VERIFY_DURATION_MS':'14000','PIPPA_VERIFY_SERVER_SECONDS':'22','HERMES_HOME':str(evidence/'isolated-home')})
 node=shutil.which('node')
 assert node and env.get('TALK_TEST_DEPS'), 'node and isolated TALK_TEST_DEPS are required'
 server=owner=None
@@ -77,7 +77,7 @@ try:
     (evidence/'backend.json').write_text(json.dumps(backend,indent=2))
     (evidence/'owner-after-actions.json').write_text(json.dumps(result,indent=2))
     subprocess.run(['grim','-g',geometry,str(evidence/'native-muted.png')],check=True)
-    click(pid,'Close pop-out pet')
+    click(pid,'Close external Pippa')
     wait_for(lambda:not verify()['running'])
     assert own_layer(pid) is None
     owner.wait(timeout=18);assert owner.returncode==0

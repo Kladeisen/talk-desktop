@@ -28,9 +28,9 @@ A Hermes Desktop plugin that does two things:
 **1. A voice you can talk to.** Full-duplex **Live Voice** — press the pet (or the composer
 button), talk, and the model answers out loud while showing a live transcript. Task requests
 from voice are delegated into the chat that was focused when the call started, so they run on
-your own models and providers. Three engines: **Codex Live** (default — ChatGPT/Codex
-subscription, no API key), **OpenAI Realtime**, and **Hermes Live** (your OpenAI key,
-~$0.05/min).
+your own models and providers. Five engines: **Codex Live** (default — ChatGPT/Codex
+subscription, no API key), **OpenAI Realtime**, **Hermes Live** (your OpenAI key,
+~$0.05/min), **Grok Voice** (your xAI key) and **Gemini Live** (your Google key).
 
 **2. Pets that show what's happening.** Whatever pet is selected in Hermes gains state
 animation (**Working / Finished / Error / Idle**) plus a mic button, a transcript button and an
@@ -88,7 +88,8 @@ own size, set from the 🐾 panel.
   by default. Hermes shows only the newest line, so with several busy bots they replace each
   other; that is why they are off.
 - **Voice engine** — `Codex Live — ChatGPT subscription` (default), `OpenAI Realtime — API key or
-  Codex sign-in`, `Hermes Live — your OpenAI key (~$0.05/min)`. Applies to the next call.
+  Codex sign-in`, `Hermes Live — your OpenAI key (~$0.05/min)`, `Grok Voice — your xAI key
+  (~$0.08/min)`, `Gemini Live — your Google key (~$0.01/min)`. Applies to the next call.
 
 ---
 
@@ -305,18 +306,28 @@ are the Hermes dashboard's own (`fastapi`, `httpx`); the desktop half has no bui
 Live Voice implementation and the protocol documentation are included here for reference and
 integration work.
 
-### Other voice providers (not built yet)
+### Voice engines
 
-Today the plugin has three voice engines, all running OpenAI models:
+The plugin has five voice engines:
 
 | Engine | What you need |
 |---|---|
 | **Codex Live** (default) | The `codex` CLI and a ChatGPT plan |
 | **OpenAI Realtime** | An OpenAI API key, or your Codex sign-in |
 | **Hermes Live** | An OpenAI API key, set in Hermes |
+| **Grok Voice** (`grok-voice-3.0`) | `XAI_API_KEY` (or `TALK_XAI_API_KEY`) in Hermes Settings → Keys; $0.08/min, silence included |
+| **Gemini Live** (`gemini-3.8-live`) | `GEMINI_API_KEY` / `GOOGLE_API_KEY` (or `TALK_GEMINI_API_KEY`) in Hermes Settings → Keys; ~$0.01/min |
 
 In every engine the voice model only talks with you. Real work is handed to your Hermes chat through tool calls, so the
 chat does the work with your own models and providers.
+
+For Grok Voice and Gemini Live the backend mints a short-lived token with the key (the key never reaches the
+renderer); the renderer opens the provider WebSocket, streams the mic as PCM16 and plays the replies. Persona,
+`send_to_chat` handoff and the ask-before-chat policy are the same as the other engines. Gemini reconnects itself
+every ~10 minutes through session resumption. Override models with `grokModel` / `geminiModel` in `settings.json`
+(for example `gemini-3.8-live-extended-thinking`).
+
+### Other voice providers (not built yet)
 
 **Possible addition: a "Custom Realtime server" engine.** You would enter a server address and an optional key in
 the **Pets & voice** panel. The plugin would connect over WebSocket to any server that speaks the OpenAI Realtime
@@ -325,14 +336,13 @@ format. That would cover:
 - **self-hosted servers**, for people who only use local AI. For example, [Speaches](https://speaches.ai/usage/realtime-api/)
   (Whisper speech-to-text with Kokoro or Piper speech, which runs on a modest GPU), or Kyutai
   [Unmute](https://github.com/kyutai-labs/unmute), which needs a 16 GB GPU;
-- **cloud services with the same format**, such as Azure Voice Live and xAI Grok Voice.
+- **cloud services with the same format**, such as Azure Voice Live.
 
 None of these have been tried with this plugin. Handing work to your chat depends on the server supporting tool calls,
 so this engine would start out as experimental.
 
 Other routes, and why they aren't planned:
 
-- **Google Gemini Live** uses a different protocol, so it would need its own engine.
 - **Fully local voice-to-voice models** (Moshi, NVIDIA PersonaPlex, Qwen3-Omni) need a large GPU, and most can't
   call tools, so they couldn't hand work to Hermes.
 - **A plain chain** (local speech-to-text, then Hermes, then local speech) works without a GPU. But it is
@@ -343,6 +353,7 @@ If you would use one of these, please open an issue and say which server or prov
 ## Changelog
 
 - **0.3.1** — native pop-out repairs. The pet window's control rail no longer clips at the sprite rectangle: WebKitGTK's software canvas repaint was clipping the entire transparent page to the canvas damage rect, so the controls outside the canvas were cut off while DOM geometry, GTK allocation and WebKit snapshots all looked correct. The page is now sized to the viewport and re-invalidated on the existing animation tick (an opacity toggle of one 8-bit step — no extra timer, no geometry or layout change, no artwork change). Dragging works again when the helper runs under a systemd gateway that has the Wayland socket but no `HYPRLAND_INSTANCE_SIGNATURE`: `hyprctl` was failing outright there and the drag state stayed unset. The exact compositor is now discovered from `hyprctl instances` by matching the Wayland socket and a live same-user PID, and a missing or ambiguous match is refused rather than falling back to the first instance. Both repairs are checked against real compositor pixels, not WebKit snapshots, which stay green through the clipping bug (`tools/native-clipping-test.py`, needs a real Wayland desktop).
+  Also in 0.3.1 (published with this tree): two more voice engines on your own keys, **Grok Voice** and **Gemini Live** (see [Voice engines](#voice-engines); backend in `dashboard/socket_voice.py`). During a live call the voice now **speaks finished and blocked Kanban cards**: a board watcher follows the active backend and profile, reads every board in parallel, and shares one dedupe registry with the chat announcer, keyed by the card's own status-change event and namespaced by backend, profile and board, so a late or repeated notice is spoken once and a real re-block is spoken again (`tools/board-watcher-test.mjs`). The pop-out pet and bot pets can be **dragged across monitors**: the surface stays on its monitor during the drag and moves to the monitor under the cursor on release, at the same desktop position; resize and bot placement follow the drop monitor. A stale `HYPRLAND_INSTANCE_SIGNATURE` is re-resolved by the Wayland socket, and `hyprctl instances` is only probed after a failed call instead of before every drag step.
 - **0.3.0** — remote chats. Bot pets follow the **active connection** instead of only the local backend, so a chat on an SSH host gets that host's bots, statuses and chat buttons; both pet surfaces now draw here while the chat lives elsewhere (the pop-out is hosted by this machine and takes its sheet from the chat's backend, the bot windows go through a renderer-owned lease). New **Show Hermes pet** switch in the Pets & voice panel — a shortcut for Hermes' own pet setting, not a second visibility preference. Hosted-lifecycle fixes: a refused claim releases the in-app pet instead of leaving it gone, the local host is re-probed on an explicit pop-out (a fresh app may not have spawned its backend yet), a failed sheet fetch reports its reason and falls back to this machine's artwork, a full-size WebP sheet no longer trips the image cap, a pooled backend without `WAYLAND_DISPLAY` finds the compositor socket in the runtime dir, and the hosted poll only runs while a window is actually hosted.
 - **0.2.2** — identity and language polish, on top of community fixes by [@tillstriegel](https://github.com/tillstriegel) ([#4](https://github.com/Synero/hermes-live-voice/pull/4)): the voice identity prompt no longer hardcodes the owner's name, the model-facing voice context follows the session language (es/en), and — fixed here — the delegated-thread recovery path now keeps that language instead of silently recreating the thread in the fallback while the previous run was in the other language. Also: the transcript's user label is localized and owner-neutral rather than a hardcoded name, and the identity docstring no longer lists private bot names. **Why it matters:** the plugin runs on other people's machines, so no installer should ever see someone else's name in the prompt or in the UI.
 - **0.2.1** — audit fixes: the backend now imports its **bundled** `talk_vendor` fallback on fresh installs (previously it needed `hermes-talk` installed); a concurrent `/session` pair no longer deadlocks the event loop; app-server RPC correlation survives reader-buffer pruning; `/codexlive/interrupt` runs off the event loop; `CODEX_HOME` is honored consistently across login/backup/logout; when an older app-server drops `clientManagedHandoffs` the response now carries `droppedFields`/`handoffDegraded`/`warning` and the desktop shows a notice instead of failing silently; the desktop interrupt call sends a plain object body (no double-encoding) and a muted mic can no longer be un-muted by barge-in.
@@ -360,15 +371,17 @@ calls — stdlib + pytest only). CI additionally verifies the bundled fallback i
 clean environment (empty `HOME`, no site-packages), compiles the backend, syntax-checks the
 desktop half and runs the ESM load harness.
 
-**Snapshot status: 5 failed, 544 passed, 1 skipped** on Hermes Agent 0.22.5 / Linux, run through
-the isolated runner (`TALK_TEST_SCRATCH=… tools/bot-pets-verify.sh python`). All five are inherited
-or environmental, not caused by publishing:
+**Status at this commit: 53 failed, 516 passed** on Linux, run as
+`uvx --with fastapi --with httpx --with pillow pytest -q` (no `aiortc`/`av`). These are the same
+53 failures as the development tree this commit was taken from; none is caused by publishing.
+Known groups:
 
 | Test | Why |
 |---|---|
-| `tests/test_model_context.py::test_desktop_model_messages` (3 locales) | still expects the old hardcoded `[voice] Reply briefly and naturally in English…` prefix, while the plugin now follows the session language (0.2.2 change). Stale test, intended behaviour. |
-| `tests/test_discord_live.py::test_discord_media_dependency_is_declared_for_managed_installation` | asserts `plugin.yaml` declares `aiortc`; it deliberately does not (declaring it blocks admission — see the manifest comment). |
+| `tests/test_model_context.py` (30) and `tests/test_english_only.py` (9) | stale tests: they look for source markers and settings labels (`SENTINEL_DEFAULT`, `Voice engine` in the gear, `Configure Live Voice (…)`) that moved to the status-bar panel. Test fixes pending. |
+| `tests/test_discord_live.py` (5), `tests/test_discord_diagnostics.py` (2) | the optional Discord live-voice lane: most need `aiortc`/`av` installed. `test_discord_media_dependency_is_declared_for_managed_installation` asserts `plugin.yaml` declares `aiortc`; it deliberately does not (declaring it blocks admission — see the manifest comment). |
 | `tests/test_broker_gallery.py::test_capabilities_report_desktop_windows_only_on_linux_layer_shell` | fails only on a real Wayland desktop: it unsets `WAYLAND_DISPLAY` and expects `desktopWindows: false`, while 0.3.0 also finds the compositor socket in `XDG_RUNTIME_DIR`. Passes on a headless runner. |
+| `tests/test_attention.py`, `tests/test_companion_broker.py`, `tests/test_main_pet.py` (2), `tests/test_native_bots.py`, `tests/test_pet_sizes.py` | open: assertions that lag behind the current broker and helper (for example an approval record that now carries `profile`). Not yet triaged one by one. |
 
 The Node suites are separate: `tools/bot-pets-verify.sh js` needs `TALK_TEST_DEPS` pointing at an
 installed `node_modules` with React, jsdom and `playwright-core`; `tests/bot-bubble-layout.mjs` is a

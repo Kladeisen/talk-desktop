@@ -2,18 +2,16 @@
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import os from 'node:os'
+import path from 'node:path'
 const require = createRequire(`${process.env.TALK_TEST_DEPS}/../package.json`)
 const { build } = require('esbuild')
 const { chromium } = require('playwright-core')
-const directory = process.env.TALK_PREVIEW_DIR || join(tmpdir(), 'talk-desktop-pet-preview')
-const framesDirectory = process.env.TALK_PREVIEW_FRAMES || directory
-const runtimeDir = process.env.HOME || process.cwd()
+const directory = process.env.TALK_PREVIEW_DIR || path.join(os.tmpdir(), 'pippa-comic-preview')
 mkdirSync(directory, { recursive: true })
 const pluginPath = process.env.TALK_TEST_PLUGIN || fileURLToPath(new URL('../desktop/plugin.js', import.meta.url))
-const sprite = readFileSync(process.env.TALK_PREVIEW_SPRITE || join(framesDirectory, 'pet-laptop.png')).toString('base64')
+const sprite = readFileSync(process.env.TALK_PREVIEW_SPRITE || path.join(os.tmpdir(), 'pippa-laptop.png')).toString('base64')
 const shim = `import React from 'react'; import {createPortal} from 'react-dom';
 export const PALETTE_AREA='commandPalette';
 const atom = initial => {let value=initial; const listeners=new Set(); return {get:()=>value,set:v=>{value=v;listeners.forEach(f=>f())},listen:f=>{listeners.add(f);return()=>listeners.delete(f)}}};
@@ -32,20 +30,20 @@ window.fetch=async()=>{throw Error('Fixture prohibits network')};
 const contributions=[];const store=new Map();plugin.register({register:c=>contributions.push(c),storage:{get:k=>store.get(k),set:(k,v)=>store.set(k,v)},rest:async()=>({bots:[]})});
 const root=createRoot(document.getElementById('root'));root.render(React.createElement(React.Fragment,null,...contributions.filter(c=>typeof c.render==='function').map(c=>React.createElement(React.Fragment,{key:c.id},c.render()))));
 const image=new Image();image.onload=()=>{const canvas=document.querySelector('canvas');const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,canvas.width,canvas.height);window.fixtureReady=true};image.src='data:image/png;base64,${sprite}';
-window.fixtureWork=()=>state.busyBySession.set({'fixture-runtime':true});window.fixtureCleanup=()=>root.unmount();`, resolveDir: ${JSON.stringify(runtimeDir)}, loader: 'js' }, bundle: true, write: false, format: 'iife', nodePaths: [process.env.TALK_TEST_DEPS], define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'fixture-sdk', setup(b) {
+window.fixtureWork=()=>state.busyBySession.set({'fixture-runtime':true});window.fixtureCleanup=()=>root.unmount();`, resolveDir: os.homedir(), loader: 'js' }, bundle: true, write: false, format: 'iife', nodePaths: [process.env.TALK_TEST_DEPS], define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'fixture-sdk', setup(b) {
   b.onResolve({ filter: /^@hermes\/plugin-sdk$/ }, () => ({ path: 'sdk', namespace: 'fixture' }))
-  b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: shim, loader: 'js', resolveDir: runtimeDir }))
+  b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: shim, loader: 'js', resolveDir: os.homedir() }))
   b.onLoad({ filter: /plugin\.js$/ }, args => args.path === pluginPath ? ({ contents: readFileSync(args.path, 'utf8') + '\nwindow.fixtureSnapshot=()=>({...liveController.snapshot(),owner:petChat}); window.fixtureVoice = patch => bus.set(patch); window.fixtureTranscript = async () => { pushTranscript("user","Fixture transcript mount check"); await liveController.action({action:"transcript"}); };', loader: 'js' }) : undefined)
 } }] })
 writeFileSync(`${directory}/fixture.js`, result.outputFiles[0].text)
-const html = `<!doctype html><meta charset="utf-8"><title>Pet comic control fixture</title><style>
+const html = `<!doctype html><meta charset="utf-8"><title>Pippa comic control fixture</title><style>
 *{box-sizing:border-box} body{margin:0;font:13px system-ui;background:var(--bg);color:var(--foreground)}
 :root{--bg:#19171c;--popover-surface:#302830;--foreground:#f6e5eb;--ui-text-secondary:#e9d8de;--ui-stroke-secondary:#67505d;--ui-accent:#f0a9bd}
 :root[data-theme=light]{--bg:#f8f1f3;--popover-surface:#fff9fb;--foreground:#392932;--ui-text-secondary:#59404d;--ui-stroke-secondary:#c3a4b1;--ui-accent:#96516b}
 header{padding:22px 26px}header strong{font-size:14px}header p{font-size:11px;opacity:.7;margin-top:6px}
 #root{position:fixed;left:-1000px;top:100px}canvas{width:144px;height:156px;image-rendering:pixelated}
 footer{position:fixed;bottom:20px;left:26px;font-size:11px;opacity:.65}
-</style><header><strong>Pet · attached controls</strong><p>Isolated fixture — real plugin + sprite. Injected Working state; no audio.</p></header><div id="root"></div><div id="pet" style="position:fixed;left:155px;top:135px"><div style="line-height:0;position:relative"><canvas width="144" height="156" aria-label="Buddy pet"></canvas></div></div><footer id="caption"></footer><script>${result.outputFiles[0].text}</script>`
+</style><header><strong>Pippa · attached controls</strong><p>Isolated fixture — real plugin + sprite. Injected Working state; no audio.</p></header><div id="root"></div><div id="pet" style="position:fixed;left:155px;top:135px"><div style="line-height:0;position:relative"><canvas width="144" height="156" aria-label="Pippa pet"></canvas></div></div><footer id="caption"></footer><script>${result.outputFiles[0].text}</script>`
 writeFileSync(`${directory}/fixture.html`, html)
 const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true, args: ['--no-sandbox'] })
 try {
@@ -64,13 +62,9 @@ try {
   await page.getByRole('button',{name:'Close transcript',exact:true}).click()
   assert.equal(await panel.count(),0)
   // Exercise both production renderers in Chromium; this is not native WebKit hit-testing.
-  const pluginSource=readFileSync(pluginPath,'utf8'),shared=pluginSource.split('// COMPANION_SHARED_BEGIN')[1].split('\n').slice(1).join('\n').split('// COMPANION_SHARED_END')[0]
-  // The native view gets its sheet from the broker as state.pet; the fixture supplies one directly.
-  const sheetPath=process.env.TALK_PREVIEW_SHEET
-  assert.ok(sheetPath,'Set TALK_PREVIEW_SHEET to any 192x208-grid pet spritesheet')
-  const fixtureSheet='data:image/'+(sheetPath.endsWith('.png')?'png':'webp')+';base64,'+readFileSync(sheetPath).toString('base64')
-  const nativeScript='window.fixtureSheet='+JSON.stringify(fixtureSheet)+';window.webkit={messageHandlers:{companion:{postMessage:()=>{}}}};const nativeTimeout=window.setTimeout;window.setTimeout=(fn,...args)=>{if(fn.name==="draw"){window.fixtureDraw=fn;return 0}return nativeTimeout(fn,...args)};\n'+shared+'\n'+readFileSync(new URL('../companion/view.js',import.meta.url),'utf8')
-  const nativeHtml=readFileSync(new URL('../companion/view.html',import.meta.url),'utf8').replaceAll('PET_NONCE','fixture').replace('PET_SCRIPT',()=>nativeScript)
+  const pluginSource=readFileSync(pluginPath,'utf8'),shared=pluginSource.split('// PIPPA_SHARED_BEGIN')[1].split('\n').slice(1).join('\n').split('// PIPPA_SHARED_END')[0]
+  const nativeScript='window.webkit={messageHandlers:{pippa:{postMessage:()=>{}}}};const nativeTimeout=window.setTimeout;window.setTimeout=(fn,...args)=>{if(fn.name==="draw"){window.fixtureDraw=fn;return 0}return nativeTimeout(fn,...args)};\n'+shared+'\n'+readFileSync(new URL('../companion/view.js',import.meta.url),'utf8')
+  const nativeHtml=readFileSync(new URL('../companion/view.html',import.meta.url),'utf8').replaceAll('PIPPA_NONCE','fixture').replace('PIPPA_SPRITE',readFileSync(new URL('../pets/pippa/spritesheet.webp',import.meta.url)).toString('base64')).replace('PIPPA_SCRIPT',()=>nativeScript)
   writeFileSync(`${directory}/native-fixture.html`,nativeHtml)
   const nativePage=await browser.newPage({viewport:{width:384,height:320},deviceScaleFactor:2})
   nativePage.on('pageerror',e=>errors.push(e.message))
@@ -89,14 +83,14 @@ try {
       return {...window.fixtureSnapshot(),theme:Object.fromEntries([['surface','--popover-surface'],['ink','--foreground'],['border','--ui-stroke-secondary'],['accent','--ui-accent']].map(([k,token])=>[k,css.getPropertyValue(token).trim()]))}
     },{theme,mode})
     await nativePage.evaluate(({state,mode})=>{
-      window.petReceive({generation:'fixture',state:{...state,pet:{sprite:window.fixtureSheet}},acks:{}})
+      window.pippaReceive({generation:'fixture',state,acks:{}})
       document.querySelector('button[data-action]').dispatchEvent(new MouseEvent(mode==='hover'?'mouseover':'mouseout',{bubbles:true}))
       document.body.style.background=state.theme.surface
     },{state,mode})
     await page.waitForTimeout(180)
     const inApp=await page.evaluate(measure),native=await nativePage.evaluate(measure)
     assert.deepEqual(native,inApp,theme+' '+mode+' rendered appearance')
-    if(mode==='connecting')assert.equal(await nativePage.locator('.pet-spinner').evaluate(e=>getComputedStyle(e).animationName),'pet-spin')
+    if(mode==='connecting')assert.equal(await nativePage.locator('.pippa-spinner').evaluate(e=>getComputedStyle(e).animationName),'pippa-spin')
     await page.screenshot({path:`${directory}/shared-${theme}-${mode}-inapp.png`})
     await nativePage.screenshot({path:`${directory}/shared-${theme}-${mode}-native.png`})
     parityCases.push({theme,mode,buttons:inApp,passed:true})
@@ -120,7 +114,7 @@ try {
       return window.fixtureSnapshot()
     })
     await nativePage.evaluate(({state,status,size})=>{
-      window.petReceive({generation:'fixture',state:{...state,status,pet:{sprite:window.fixtureSheet}},acks:{}})
+      window.pippaReceive({generation:'fixture',state:{...state,status},acks:{}})
       document.querySelector('button[data-action]').dispatchEvent(new MouseEvent('mouseout',{bubbles:true}))
       const pet=document.querySelector('canvas')
       // Exercise the production zoom listener, choosing a delta that reaches the target.
@@ -169,15 +163,15 @@ try {
   for(const theme of ['dark','light']) {
     await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;document.querySelector('#caption').textContent=theme+' theme · idle voice · associated work';window.dispatchEvent(new Event('resize'))},theme)
     await page.waitForTimeout(100)
-    await page.screenshot({ path: `${directory}/pet-comic-${theme}.png` })
+    await page.screenshot({ path: `${directory}/pippa-comic-${theme}.png` })
   }
   await page.evaluate(()=>window.fixtureVoice({live:true,stage:'connected',muted:true,bands:[.6,.8,1,.7,.5],micLevel:.6}))
   await page.waitForTimeout(150)
   await page.evaluate(()=>document.querySelector('#caption').textContent='light theme · injected muted call state (fixture only)')
-  await page.screenshot({path:`${directory}/pet-comic-light-muted.png`})
+  await page.screenshot({path:`${directory}/pippa-comic-light-muted.png`})
   await page.evaluate(()=>{document.documentElement.dataset.theme='dark';document.querySelector('#caption').textContent='dark theme · injected muted call state (fixture only)'})
   await page.waitForTimeout(400)
-  await page.screenshot({path:`${directory}/pet-comic-dark-muted.png`})
+  await page.screenshot({path:`${directory}/pippa-comic-dark-muted.png`})
   const checks=await page.evaluate(()=>{
     const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};
     return {captures:window.fixtureCaptures,status:document.querySelector('[data-talk-pet-status]').textContent,buttons:[...document.querySelector('#pet').querySelectorAll('button')].map(e=>({name:e.getAttribute('aria-label'),...rect(e)})),sprite:rect(document.querySelector('canvas'))}
@@ -244,8 +238,8 @@ try {
     geometryCases.push({...sample,minimumControlGap:Math.min(...sample.buttons.map(b=>b.x-sample.artwork.x-sample.artwork.w)),passed:true})
   }
   const animationCases=[]
-  for(const frame of ['pet-frame.png','pet-laptop.png']) for(const mirrored of [false,true]) {
-    const data=readFileSync(join(framesDirectory, frame)).toString('base64')
+  for(const frame of ['pippa-frame.png','pippa-laptop.png']) for(const mirrored of [false,true]) {
+    const data=readFileSync(path.join(os.tmpdir(), frame)).toString('base64')
     await page.evaluate(async({data,mirrored})=>{
       const pet=document.querySelector('#pet'),canvas=pet.querySelector('canvas');
       pet.style.left='155px';pet.style.top='135px';canvas.style.width='144px';canvas.style.height='156px';

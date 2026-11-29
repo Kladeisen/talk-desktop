@@ -413,17 +413,17 @@ test('bot status report still works when the sprite check fails', async () => {
 test('a remote connection discovers bots and follows only its own event stamps', async () => {
   const f = fixture()
   try {
-    f.connect('hermes-thinkpad')
+    f.connect('remote-host')
     f.tracker.setEnabled(true); await f.tracker.refresh(); await Promise.resolve()
     assert.equal(f.tracker.bots().length, 2)
-    assert.deepEqual([f.tracker.diagnostics().connection, f.tracker.diagnostics().local], ['hermes-thinkpad', false])
-    f.event('message.start', { profile: 'alpha', connectionId: 'hermes-thinkpad', session_id: 'runtime-alpha' })
+    assert.deepEqual([f.tracker.diagnostics().connection, f.tracker.diagnostics().local], ['remote-host', false])
+    f.event('message.start', { profile: 'alpha', connectionId: 'remote-host', session_id: 'runtime-alpha' })
     assert.equal(f.tracker.bots()[0].status, 'Working')
     // The local connection is a different source: its stamps fail closed here too.
     f.event('message.complete', { profile: 'alpha', connectionId: 'local', session_id: 'runtime-alpha', payload: { status: 'complete' } })
     assert.equal(f.tracker.bots()[0].status, 'Working')
     assert.equal(f.tracker.diagnostics().events['terminal:foreign-connection'], 1)
-    f.event('message.complete', { profile: 'alpha', connectionId: 'hermes-thinkpad', session_id: 'runtime-alpha', payload: { status: 'complete' } })
+    f.event('message.complete', { profile: 'alpha', connectionId: 'remote-host', session_id: 'runtime-alpha', payload: { status: 'complete' } })
     assert.equal(f.tracker.bots()[0].status, 'Finished')
   } finally { f.tracker.dispose() }
 })
@@ -431,9 +431,9 @@ test('a remote connection discovers bots and follows only its own event stamps',
 test('bot chat opens on the connection its pets came from', async () => {
   const f = fixture()
   try {
-    f.connect('hermes-thinkpad')
+    f.connect('remote-host')
     f.tracker.setEnabled(true); await f.tracker.refresh(); await Promise.resolve()
     assert.deepEqual(await f.tracker.openChat('alpha'),
-      ['a', { profile: 'alpha', intent: 'in-place', route: { connectionId: 'hermes-thinkpad', profile: 'alpha', mode: 'remote' } }])
+      ['a', { profile: 'alpha', intent: 'in-place', route: { connectionId: 'remote-host', profile: 'alpha', mode: 'remote' } }])
   } finally { f.tracker.dispose() }
 })

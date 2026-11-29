@@ -23,7 +23,7 @@ def main():
   win.get_window().input_shape_combine_region(g['cairo'].Region(g['cairo'].RectangleInt(0,0,384,320)),0,0)
   web.evaluate_javascript("window.coords=[];document.addEventListener('mousemove',e=>coords.push({screenX:e.screenX,screenY:e.screenY,clientX:e.clientX,clientY:e.clientY}));",-1,None,None,None,None,None);return False
  def phase(value):
-  web.evaluate_javascript('window.webkit.messageHandlers.companion.postMessage('+json.dumps(json.dumps({'type':'drag','phase':value}))+')',-1,None,None,None,None,None);return False
+  web.evaluate_javascript('window.webkit.messageHandlers.pippa.postMessage('+json.dumps(json.dumps({'type':'drag','phase':value}))+')',-1,None,None,None,None,None);return False
  def done():
   def cb(v,r,*a):
    value=json.loads(v.evaluate_javascript_finish(r).to_string());geom=g['Gdk'].Display.get_default().get_monitor_at_window(win.get_window()).get_geometry();margins=[L.get_margin(win,E.LEFT),L.get_margin(win,E.BOTTOM)];print(json.dumps({'events':value,'gdkGeometry':[geom.width,geom.height],'gdkScale':win.get_scale_factor(),'margins':margins}));assert margins==[830,280],margins;g['stop']()

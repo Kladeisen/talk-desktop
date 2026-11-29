@@ -11,6 +11,7 @@ class BotWindow:
         self.ready = False
         self.sent_sprite = None  # sheet id this page already holds; sheets travel once
         self.drag = None
+        self.monitor = None  # where the last drag dropped this bot; None = where it opened
         Gtk, layer, webkit = (runtime[k] for k in ('Gtk','GtkLayerShell','WebKit2'))
         self.win = Gtk.Window()
         self.win.set_default_size(280,240)
@@ -60,14 +61,16 @@ class BotWindow:
         self.web.set_zoom_level(f)
         self.web.set_size_request(round(280*f),round(240*f)); self.win.resize(round(280*f),round(240*f))
         if self.shape is not None: self.dispatch({'type':'shape','rectangles':self.shape})
-        self.runtime['keep_reachable'](self.runtime['GtkLayerShell'],self.runtime['Gdk'],self.win,(round(280*f),round(240*f)),tuple(v*f for v in (90,90,186,194)))
+        self.runtime['keep_reachable'](self.runtime['GtkLayerShell'],self.runtime['Gdk'],self.win,(round(280*f),round(240*f)),tuple(v*f for v in (90,90,186,194)),self.monitor)
 
     def place(self):
         """Default spot by slot (also Reset bot positions); spacing follows the size.
         Once the monitor is known, rows wrap to its width and the window stays on it."""
         layer=self.runtime['GtkLayerShell']; f=self.size/100; step=round(220*f); box=(round(280*f),round(240*f)); columns=4; monitor=None
         if self.win.get_window():
-            geometry=self.runtime['Gdk'].Display.get_default().get_monitor_at_window(self.win.get_window()).get_geometry()
+            gdk=self.runtime['Gdk']  # a drop's monitor wins; it may not be where GDK last saw the window
+            target=self.runtime['current_monitor'](gdk,self.win,self.monitor) if self.monitor is not None else gdk.Display.get_default().get_monitor_at_window(self.win.get_window())
+            geometry=target.get_geometry()
             monitor=(geometry.width,geometry.height); columns=max(1,min(4,(monitor[0]-300-box[0])//step+1))
         spot=(300+self.index%columns*step,80+self.index//columns*step)
         if monitor: spot=tuple(min(v,max(0,m-s)) for v,m,s in zip(spot,monitor,box))
@@ -101,13 +104,12 @@ class BotWindow:
                 self.win.get_window().input_shape_combine_region(region,0,0)
         elif kind=='drag':
             runtime=self.runtime;layer=runtime['GtkLayerShell'];phase=data.get('phase')
-            if phase=='start':
-                geometry=runtime['Gdk'].Display.get_default().get_monitor_at_window(self.win.get_window()).get_geometry()
-                self.drag=((layer.get_margin(self.win,layer.Edge.LEFT),layer.get_margin(self.win,layer.Edge.BOTTOM)),runtime['cursor_position'](),(geometry.width,geometry.height),(self.win.get_allocated_width(),self.win.get_allocated_height()))
-            elif phase=='move' and self.drag:
-                left,bottom=runtime['drag_margins'](self.drag[0],self.drag[1],runtime['cursor_position'](),self.drag[2],self.drag[3],tuple(v*self.size/100 for v in (90,90,186,194)))
-                layer.set_margin(self.win,layer.Edge.LEFT,left);layer.set_margin(self.win,layer.Edge.BOTTOM,bottom)
-            elif phase=='end': self.drag=None
+            pet=tuple(v*self.size/100 for v in (90,90,186,194))
+            if phase=='start': self.drag=runtime['drag_begin'](layer,runtime['Gdk'],self.win,self.monitor)
+            elif phase=='move' and self.drag: runtime['drag_follow'](layer,self.win,self.drag,pet)
+            elif phase=='end' and self.drag:
+                try: self.monitor=runtime['drag_drop'](layer,runtime['Gdk'],self.win,self.drag,pet)
+                finally: self.drag=None
 
     def receive(self, value):
         self.current=value

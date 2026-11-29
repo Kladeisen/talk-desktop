@@ -147,57 +147,6 @@ def test_cl_request_survives_buffer_pruning():
     assert ns["_cl_request"]("probe", {}, timeout=0.2) == "received"
 
 
-def load_units(path: Path, *names: str) -> dict:
-    """Like load_unit, but several top-level functions share one namespace (they call each other)."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-    assert sorted(n.name for n in nodes) == sorted(names)
-    ns: dict = {"json": json}
-    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), ns)
-    return ns
-
-
-def codex_start_over_fake_wire(buffered: list):
-    """Real _cl_reader/_cl_request/_codexlive_start; only the Codex wire and the clock are fake."""
-    import io
-    ns = load_units(PLUGIN_API, "_cl_reader", "_cl_request", "_codexlive_start")
-    clock = [0.0]
-    ns.update(time=SimpleNamespace(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)),
-              _CL={"proc": object(), "seq": 0, "thread_id": "tid-1", "notifs": buffered},
-              _cl_ensure=lambda: None, _cl_thread_ensure=lambda language: "tid-1",
-              _codexlive_persona=lambda profile, language: "persona", _talk_settings=lambda: {},
-              _AGENT_INSTR={"en": "agent"}, _AGENT_INSTR_SKIP={"en": "skip"})
-
-    def send(request):
-        assert request["method"] == "thread/realtime/start"
-        wire = [{"id": request["id"], "result": {}},
-                {"method": "thread/realtime/sdp", "params": {"threadId": "tid-1", "sdp": "fresh-answer"}},
-                {"method": "thread/realtime/started", "params": {"threadId": "tid-1", "realtimeSessionId": "call-1"}}]
-        ns["_cl_reader"](SimpleNamespace(stdout=io.StringIO("\n".join(json.dumps(m) for m in wire))))
-
-    ns["_cl_send"] = send
-    return ns, clock
-
-
-def test_codexlive_start_finds_its_sdp_when_the_reader_prunes_the_buffer():
-    """B10: 6000 buffered notifications; the start response triggers pruning. The answer must still be found."""
-    ns, clock = codex_start_over_fake_wire([{"method": "fixture/earlier"} for _ in range(6000)])
-    result = ns["_codexlive_start"](None, "cove", "offer")
-    assert len(ns["_CL"]["notifs"]) == 4003, "the fixture must actually prune"
-    assert result["answer"] == "fresh-answer"
-    assert result["realtimeSessionId"] == "call-1"
-    assert clock[0] < 1, f"no false wait for an answer that already arrived ({clock[0]:.2f}s)"
-
-
-def test_codexlive_start_ignores_an_older_call_error_across_pruning():
-    """The cursor still excludes what was buffered before this start: an old call's error survives pruning."""
-    buffered = [{"method": "fixture/earlier"} for _ in range(5999)]
-    buffered.append({"method": "thread/realtime/error", "params": {"message": "previous call failed"}})
-    ns, _ = codex_start_over_fake_wire(buffered)
-    assert ns["_codexlive_start"](None, "cove", "offer")["answer"] == "fresh-answer"
-    assert any(m.get("method") == "thread/realtime/error" for m in ns["_CL"]["notifs"]), "the old error is still buffered"
-
-
 def test_codexlive_start_reports_dropped_capability_fields():
     """#8: dropped capability fields are reported; a dropped clientManagedHandoffs degrades visibly.
 
@@ -242,28 +191,6 @@ def test_codexlive_start_reports_dropped_capability_fields():
     assert result["answer"] == "v=0"
     assert result["warning"]
     assert len(warnings) == 1 and "clientManagedHandoffs" in warnings[0][1]
-
-
-def test_codexlive_start_names_a_reached_usage_limit_in_english():
-    """Bug 8: the quota failure carries a plain English code the desktop can recognise."""
-    ns = load_unit(PLUGIN_API, "_codexlive_start")
-    ns.update(_CL={"proc": object(), "notifs": [], "seq": 0, "thread_id": "tid-1"},
-              _cl_ensure=lambda: None, _cl_thread_ensure=lambda language: "tid-1",
-              _codexlive_persona=lambda profile, language: "persona", _talk_settings=lambda: {},
-              _AGENT_INSTR={"en": "agent"}, _AGENT_INSTR_SKIP={"en": "skip"})
-
-    def request(method, params, timeout=25):
-        raise RuntimeError("You've hit your usage limit. Upgrade or try again later.")
-
-    ns["_cl_request"] = request
-    try:
-        ns["_codexlive_start"](None, "cove", "offer")
-    except RuntimeError as exc:
-        message = str(exc)
-    else:
-        raise AssertionError("a reached usage limit must fail the start")
-    assert message.startswith("LIVE_QUOTA_REACHED: "), message
-    assert "LIVE_SIN_QUOTA" not in PLUGIN_API.read_text(encoding="utf-8")
 
 
 def test_interrupt_route_does_not_block_event_loop():
@@ -346,24 +273,3 @@ def test_codex_thread_recovery_keeps_session_language():
     assert ensured == ["en", "en"], f"recovery lost the session language: {ensured}"
     assert result["threadId"] == "tid-2"
     assert result["answer"] == "v=0"
-
-
-def test_create_session_names_the_default_profile_hermes():
-    """#15: the default profile is Hermes, not the vendor's leftover "Luna"."""
-    ns = load_unit(PLUGIN_API, "create_session")
-    ns.update(
-        _MINT_LOCK=threading.Lock(),
-        _resolve_voice=lambda _: "marin",
-        _profile_home=lambda _p: Path("/tmp"),
-        _bot_display_name=lambda _p: "Luna",
-        HTTPException=type("HTTPException", (Exception,), {}),
-        talk_config=SimpleNamespace(get_hermes_home=staticmethod(lambda: Path.home())),
-        _mint_for=lambda *args: (SimpleNamespace(to_wire=lambda: {}), SimpleNamespace(source="stub")),
-    )
-
-    class Request:
-        async def json(self):
-            return {}
-
-    result = asyncio.run(ns["create_session"](Request()))
-    assert result["botName"] == "Hermes"

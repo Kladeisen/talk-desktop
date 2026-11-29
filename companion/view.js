@@ -15,7 +15,15 @@
   const flash = text => { notice = text; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => { notice = ''; paintBubble(); layout() }, 3000); paintBubble(); layout() }
   const style = document.createElement('style'); style.textContent = petButtonCSS; document.head.append(style)
   const descriptor = () => state?.descriptor || petDescriptor(state?.lifecycle==='connected'||state?.lifecycle==='connecting',!!state?.muted)
+  // WebKitGTK can clip the whole transparent page to a small damage rect (a hover scale, a meter bar,
+  // a 160 ms button transition), so the pet, buttons and bubble vanish for that frame. Every layout
+  // invalidates the full body each frame until the CSS transitions have settled.
+  let invalidUntil=0,invalidRaf=0,paintEpoch=0
+  const invalidate=()=>{invalidUntil=performance.now()+260;if(invalidRaf)return
+    const tick=()=>{document.body.style.opacity=++paintEpoch%2?'0.999999':'1';invalidRaf=performance.now()<invalidUntil?requestAnimationFrame(tick):0}
+    invalidRaf=requestAnimationFrame(tick)}
   const layout = () => {
+    invalidate()
     const d=descriptor(), box=d.statusBox
     Object.assign(bubble.style,petBubbleStyle(box))
     const artwork=b=>({left:140+192*b.left*scale,top:80+208*b.top*scale,width:192*(b.right-b.left)*scale,height:208*(b.bottom-b.top)*scale})
@@ -74,7 +82,7 @@
     paintBubble()
     layout()
   }
-  let counts=[],activeRow=-1,drawing=false,sheetSource='',paintEpoch=0
+  let counts=[],activeRow=-1,drawing=false,sheetSource=''
   sheet.onload=()=>{
     // Petdex v2 taxonomy, identical to Hermes PetSprite's named rows.
     // The manifest does not override geometry/counts: trim each row at its

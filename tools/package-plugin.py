@@ -8,8 +8,8 @@ import tarfile
 root=Path(__file__).resolve().parents[1]
 out=Path(sys.argv[1]).expanduser().resolve()
 out.parent.mkdir(parents=True,exist_ok=True)
-allowed_dirs={'desktop','dashboard','companion','docs','tests','tools','bot-alerts'}
-allowed_roots={'plugin.yaml','attention.py','__init__.py','discord_live.py','discord_audio.py','language_directive.txt','LICENSE','NOTICE.md','README.md','settings.example.json'}
+allowed_dirs={'desktop','dashboard','companion','pets','docs','tests','tools'}
+allowed_roots={'plugin.yaml','__init__.py','discord_live.py','discord_audio.py','language_directive.txt','LICENSE','NOTICE.md','README.md','settings.example.json'}
 files=sorted(p for p in root.rglob('*') if p.is_file() and not p.is_symlink() and '__pycache__' not in p.parts and p.suffix!='.pyc' and ((p.relative_to(root).parts[0] in allowed_dirs) or p.relative_to(root).as_posix() in allowed_roots))
 manifest={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 with tarfile.open(out,'w:gz') as archive:

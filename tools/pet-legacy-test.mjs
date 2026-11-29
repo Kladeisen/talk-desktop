@@ -21,7 +21,7 @@ async function setup() {
   const passthrough = ({ children }) => jsx('div', { children })
   const PopoverContext = React.createContext(null)
   const atom = initial => { let value = initial; const listeners = new Set(); return { get: () => value, set: next => { value = next; for (const fn of listeners) fn(next) }, listen: fn => { listeners.add(fn); return () => listeners.delete(fn) }, listeners } }
-  const state = { focusedSessionId: atom(''), focusedStoredSessionId: atom(''), focusedSessionProfile: atom(''), focusedSessionOwner: atom(null), busyBySession: atom({}), connectionId: atom('local'), profile: atom('default') }
+  const state = { focusedSessionId: atom(''), focusedStoredSessionId: atom(''), focusedSessionProfile: atom(''), busyBySession: atom({}) }
   const events = new Map(); const opened = []
   const host = { state, openSession: async (id, options) => opened.push({ id, options }), onEvent: (type, fn) => { if (!events.has(type)) events.set(type, new Set()); events.get(type).add(fn); return () => events.get(type).delete(fn) } }
   const sdk = { host, useValue: x => x?.get ? React.useSyncExternalStore(x.listen, x.get) : x,
@@ -49,11 +49,11 @@ async function setup() {
   const flush = async fn => React.act(async () => { fn?.(); await new Promise(r => setTimeout(r, 0)) })
   const pet = () => {
     const parent = w.document.createElement('div'); parent.style.position = 'fixed'; parent.style.left = '120px'; parent.style.top = '80px'
-    parent.innerHTML = '<div style="transform:scaleX(-1)"><canvas aria-label="Buddy pet" style="width:100px;height:120px"></canvas></div>'
+    parent.innerHTML = '<div style="transform:scaleX(-1)"><canvas aria-label="Pippa pet" style="width:100px;height:120px"></canvas></div>'
     w.document.body.append(parent); return parent
   }
   return { w, root, context, contributions, companion: () => vm.runInContext('liveController',context), flush, pet, errors, state, host, events, opened,
-    focus: (runtime, stored, profile) => { state.focusedSessionId.set(runtime); state.focusedStoredSessionId.set(stored); state.focusedSessionProfile.set(profile); state.focusedSessionOwner.set({ connectionId: 'local', profile }); state.profile.set(profile) },
+    focus: (runtime, stored, profile) => { state.focusedSessionId.set(runtime); state.focusedStoredSessionId.set(stored); state.focusedSessionProfile.set(profile) },
     emit: (type, event) => { for (const fn of events.get(type) || []) fn(event) },
     captures: () => captures, cleanup: async () => { await React.act(async () => { root.unmount(); disposers.forEach(fn => fn()) }); w.close() } }
 }
@@ -87,7 +87,7 @@ test('chat button is disabled without an associated session and does not interce
   try {
     const pet = h.pet(); await h.flush()
     const chat = pet.querySelector('[data-talk-pet-chat]')
-    assert.ok(chat, 'the pet needs chat access')
+    assert.ok(chat, 'Pippa needs chat access')
     assert.equal(chat.disabled, true)
     assert.equal(chat.title, 'No associated chat yet')
     assert.equal(pet.querySelector('[data-talk-pet-status]').textContent, 'Reply to Hermes…', 'idle bubble invites a quick reply')
@@ -107,7 +107,7 @@ test('busy association survives chat switches and opens exact durable session wi
     await h.flush(() => { h.focus('runtime-b', 'stored-b', 'other'); h.state.busyBySession.set({ 'runtime-a': true, 'runtime-b': true }) })
     assert.match(chat.title, /stored:a/); assert.match(chat.title, /coder/)
     await h.flush(() => chat.click())
-    assert.equal(JSON.stringify(h.opened), JSON.stringify([{ id: 'stored:a', options: { profile: 'coder', intent: 'in-place', route: { connectionId: 'local', profile: 'coder', mode: 'local' } } }]))
+    assert.equal(JSON.stringify(h.opened), JSON.stringify([{ id: 'stored:a', options: { profile: 'coder', intent: 'in-place' } }]))
     assert.equal(h.captures(), 0)
   } finally { await h.cleanup() }
 })
@@ -131,13 +131,8 @@ test('bubble uses only exact-session terminal events and clears unknown idle wit
     await h.flush(() => h.emit('error', { session_id: 'r-b', message: 'foreign' }))
     assert.equal(bubble.textContent, 'Error')
     await React.act(async () => h.root.render(null))
-    assert.equal(h.state.busyBySession.listeners.size, 2, 'tracking belongs to plugin lifetime')
-    assert.deepEqual(Object.fromEntries([...h.events].map(([key, listeners]) => [key, listeners.size]).filter(([, size]) => size)), {
-      'message.complete': 2, error: 2, 'message.start': 1,
-      'plugin.talk-desktop.attention': 1, 'gateway.ready': 1,
-      'subagent.start': 1, 'subagent.spawn_requested': 1,
-      'subagent.progress': 1, 'subagent.tool': 1, 'subagent.complete': 1,
-    }, 'one chat tracker, bot tracker, attention monitor and narrator survive composer remount')
+    assert.equal(h.state.busyBySession.listeners.size, 1, 'tracking belongs to plugin lifetime')
+    assert.equal([...h.events.values()].reduce((n, listeners) => n + listeners.size, 0), 2)
     assert.equal(pet.querySelector('[data-talk-pet-status]'), null); assert.equal(pet.querySelector('[data-talk-pet-chat]'), null)
   } finally { await h.cleanup() }
 })
@@ -152,7 +147,7 @@ test('voice delegation captures its chat before submit and retains it after focu
     h.host.request = async (method, params) => {
       submitted = { method, params }
       h.focus('other-runtime', 'other-stored', 'other-owner')
-      h.emit('message.complete', { session_id: 'voice-runtime', connectionId: 'local', payload: { text: 'Actual reply.' }, text: 'Actual reply.' })
+      h.emit('message.complete', { session_id: 'voice-runtime', payload: { text: 'Actual reply.' }, text: 'Actual reply.' })
     }
     await h.flush(() => vm.runInContext('window.delegation = delegateToChat("test request")', h.context))
     assert.equal(await h.w.delegation, 'Actual reply.')
@@ -211,13 +206,8 @@ test('background associated turns update without borrowing current focus and rem
     await h.flush()
     assert.equal(pet.querySelectorAll('[data-talk-pet-chat]').length, 1)
     assert.equal(pet.querySelector('[data-talk-pet-status]').textContent, 'Reply to Hermes…')
-    assert.equal(h.state.busyBySession.listeners.size, 2)
-    assert.deepEqual(Object.fromEntries([...h.events].map(([key, listeners]) => [key, listeners.size]).filter(([, size]) => size)), {
-      'message.complete': 2, error: 2, 'message.start': 1,
-      'plugin.talk-desktop.attention': 1, 'gateway.ready': 1,
-      'subagent.start': 1, 'subagent.spawn_requested': 1,
-      'subagent.progress': 1, 'subagent.tool': 1, 'subagent.complete': 1,
-    }, 'one chat tracker, bot tracker, attention monitor and narrator survive composer remount')
+    assert.equal(h.state.busyBySession.listeners.size, 1)
+    assert.equal([...h.events.values()].reduce((n, listeners) => n + listeners.size, 0), 2)
   } finally { await h.cleanup() }
 })
 test('unmount retains transient terminal status under the persistent controller', async () => {
@@ -289,12 +279,12 @@ test('right rail clips safely at viewport edge and restores during drag and resi
   } finally { await h.cleanup() }
 })
 
-test('secondary bot toggle retains an opaque circular surface', async () => {
+test('secondary transcript control retains an opaque circular surface', async () => {
   const h = await setup()
   try {
     const pet = h.pet(); await h.flush()
     await h.flush(() => vm.runInContext('bus.set({ live: true, stage: "connected" })', h.context))
-    const transcript=pet.querySelector('[data-talk-pet-action="bots"]')
+    const transcript=pet.querySelector('[data-talk-pet-action="transcript"]')
     assert.equal(transcript.style.background, 'var(--popover-surface)')
     assert.equal(transcript.style.borderWidth, '1px')
     assert.equal(transcript.style.borderColor, 'var(--ui-stroke-secondary)')
@@ -462,7 +452,7 @@ test('separate pet mute button toggles the owned session without hangup or drag'
   } finally { await h.cleanup() }
 })
 
-test('composer settings remain separate and composer transcript remains available with bot toggle', async () => {
+test('composer settings remain separate and pet transcript uses the persistent shared dialog', async () => {
   const h = await setup()
   try {
     const pet = h.pet(); await h.flush()
@@ -477,12 +467,15 @@ test('composer settings remain separate and composer transcript remains availabl
     await h.flush(() => gear.click())
     assert.equal(h.w.document.querySelectorAll('[data-test-popover]').length, 0)
     await h.flush(() => vm.runInContext('bus.set({ live: true, stage: "connected" }); pushTranscript("user", "actual shared transcript")', h.context))
-    const tr = h.w.document.querySelector('[data-talk-live-transcript]')
-    assert.ok(tr, 'composer keeps transcript affordance')
+    const tr = pet.querySelector('[data-talk-pet-action="transcript"]')
+    assert.ok(tr, 'pet needs a transcript affordance')
     await h.flush(() => tr.click())
-    assert.ok(h.w.document.body.textContent.includes('actual shared transcript'))
-    assert.equal(pet.querySelector('[data-talk-pet-action="transcript"]'), null)
-    assert.ok(pet.querySelector('[data-talk-pet-action="bots"]'))
+    assert.ok(h.w.document.querySelector('[role="dialog"]').textContent.includes('actual shared transcript'))
+    assert.equal(pet.querySelector('[role="dialog"]'), null)
+    await h.flush(() => tr.click())
+    assert.equal(h.w.document.querySelectorAll('[role="dialog"]').length, 1, 'reopening does not duplicate the dialog')
+    await h.flush(() => h.w.document.querySelector('[aria-label="Close transcript"]').click())
+    assert.equal(h.w.document.querySelectorAll('[role="dialog"]').length, 0)
     assert.equal(h.captures(), 0)
   } finally { await h.cleanup() }
 })
@@ -515,15 +508,15 @@ test('pending pet start has a rotating loading ring and can cancel the sole star
     await h.flush(() => badge.click())
     assert.equal(badge.dataset.voiceState, 'connecting')
     await React.act(async () => { await new Promise(r => setTimeout(r, 100)) })
-    const spinner = badge.querySelector('.pet-spinner')
+    const spinner = badge.querySelector('.pippa-spinner')
     assert.ok(spinner, 'loading uses the shared rotating ring')
-    assert.match(h.w.document.querySelector('[data-talk-pet-style]').textContent, /pet-spin.*rotate\(360deg\)/)
+    assert.match(h.w.document.querySelector('[data-talk-pet-style]').textContent, /pippa-spin.*rotate\(360deg\)/)
     assert.equal(badge.dataset.action, 'stop'); assert.equal(badge.disabled, false)
     await h.flush(() => badge.click())
     assert.equal(h.w.testStarts, 1, 'pending click cannot launch another session')
     await h.flush(() => h.w.testConnect())
     assert.equal(badge.dataset.voiceState, 'disconnected'); assert.equal(h.w.testCloses, 1)
-    assert.equal(badge.querySelector('.pet-spinner'), null)
+    assert.equal(badge.querySelector('.pippa-spinner'), null)
     assert.equal(h.captures(), 0)
   } finally { await h.cleanup() }
 })
@@ -532,7 +525,7 @@ test('reload remount leaves one badge and ignores nonfloating pet previews', asy
   const h = await setup()
   try {
     const preview = h.w.document.createElement('div')
-    preview.innerHTML = '<div><canvas aria-label="Buddy pet"></canvas></div>'
+    preview.innerHTML = '<div><canvas aria-label="Pippa pet"></canvas></div>'
     h.w.document.body.append(preview)
     await h.flush(); assert.equal(preview.querySelector('[data-talk-pet-mic]'), null)
     h.pet(); await h.flush()
@@ -604,7 +597,7 @@ test('badge attaches to unmirrored floating pet and tracks remount without dupli
   try {
     const pet = h.pet(); await h.flush()
     const badge = pet.querySelector('[data-talk-pet-mic]')
-    assert.ok(badge, 'floating pet needs a mic badge')
+    assert.ok(badge, 'floating Pippa needs a mic badge')
     assert.equal(badge.parentElement, pet)
     assert.equal(badge.style.position, 'absolute')
     assert.equal(badge.style.left, '110px')
@@ -633,7 +626,7 @@ test('persistent owner survives composer and badge unmount with exact navigation
     await React.act(async () => h.root.render(null))
     h.focus('runtime-b', 'stored-b', 'owner-b')
     await h.companion().action({ action: 'chat' })
-    assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ id: 'stored-a', options: { profile: 'owner-a', intent: 'in-place', route: { connectionId: 'local', profile: 'owner-a', mode: 'local' } } }])
+    assert.deepEqual(JSON.parse(JSON.stringify(h.opened)), [{ id: 'stored-a', options: { profile: 'owner-a', intent: 'in-place' } }])
     h.emit('message.complete', { session_id: 'runtime-a', profile: 'owner-a', payload: {} })
     assert.equal(h.companion().snapshot().status, 'Finished')
     assert.equal(h.captures(), 0)
@@ -665,10 +658,10 @@ test('clicking the in-app bubble opens a reply field; Enter sends exactly the te
     bubble.dispatchEvent(new h.w.Event('pointerdown', { bubbles: true }))
     await h.flush(() => bubble.click())
     assert.equal(drags, 0, 'clicking the bubble does not drag the pet')
-    const input = bubble.querySelector('input[data-pet-reply]')
+    const input = bubble.querySelector('input[data-pippa-reply]')
     assert.ok(input, 'bubble turned into a text field')
     await h.flush(() => h.state.busyBySession.set({ r: true }))
-    assert.ok(bubble.querySelector('input[data-pet-reply]'), 'status updates never replace the field while typing')
+    assert.ok(bubble.querySelector('input[data-pippa-reply]'), 'status updates never replace the field while typing')
     await h.flush(() => h.state.busyBySession.set({}))
     input.value = '  thanks, ship it  '
     await h.flush(() => press(h, input, 'Enter'))
@@ -699,18 +692,18 @@ test('in-app reply: Escape and empty text send nothing; no chat explains instead
     assert.equal(bubble.textContent, 'Open a chat first')
   } finally { await h.cleanup() }
 })
-test('in-app pet hides while popped out and returns when the pop-out closes', async () => {
+test('in-app pet hides while Pippa is popped out and returns when she closes', async () => {
   const h = await setup()
   try {
     const pet = h.pet(); await h.flush()
     assert.equal(pet.style.visibility, '')
-    await h.flush(() => { vm.runInContext("petCompanion.open = true; window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context) })
+    await h.flush(() => { vm.runInContext("pippaCompanion.open = true; window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context) })
     for (const node of [pet, ...pet.querySelectorAll('*')]) {
       assert.equal(h.w.getComputedStyle(node).visibility, 'hidden', 'in-app sprite and controls hidden while popped out')
     }
-    await h.flush(() => { vm.runInContext("petCompanion.open = false; window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context) })
+    await h.flush(() => { vm.runInContext("pippaCompanion.open = false; window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context) })
     assert.equal(pet.style.visibility, '', 'restored when the pop-out closes')
-    await h.flush(() => { vm.runInContext("petCompanion.open = true; window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context) })
+    await h.flush(() => { vm.runInContext("pippaCompanion.open = true; window.dispatchEvent(new CustomEvent('talk-desktop:companion'))", h.context) })
     await React.act(async () => h.root.render(null))
     assert.equal(pet.style.visibility, '', 'unmounting the plugin never leaves the core pet hidden')
   } finally { await h.cleanup() }

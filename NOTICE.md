@@ -1,14 +1,5 @@
 # Notices
 
-## This build
-
-`hermes-desktop-pet-talk` (github.com/Kladeisen/hermes-desktop-pet-talk) is an extended
-build maintained by Kladeisen, derived from
-[`Synero/hermes-live-voice`](https://github.com/Synero/hermes-live-voice) (MIT, © 2026 Synero).
-The upstream copyright and licence are retained in `LICENSE`; the additions here
-(desktop pet companion, plugin-owned native window, bot pets, cross-platform backend)
-are released under the same MIT terms.
-
 ## Discord adapter port
 
 `discord_audio.py` and `tests/test_discord_audio_port.py` reuse the audio-only

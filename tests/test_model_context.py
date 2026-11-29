@@ -230,7 +230,7 @@ def test_desktop_model_messages(browser_locale):
     delegation = source[source.index('const _voiceNote ='):source.index('// ── Barge-in')]
     delegation += source[source.index('const petAtomGet ='):source.index('// In-app pet companion only:')]
     preview = source[source.index('  const phrase ='):source.index('  const url = await new Promise', source.index('  const phrase ='))]
-    locale_setup = source[source.index('const SENTINEL_DEFAULT ='):source.index('// Allowance')]
+    locale_setup = source[source.index('const SENTINEL_HOST ='):source.index('// Allowance')]
     script = r'''
 const assert = require('node:assert/strict');
 const navigator = {language: LOCALE_VALUE};
@@ -377,7 +377,7 @@ def test_desktop_session_request_bodies(browser_locale, chat_work, ask_chat):
     # Evaluate every production session request body, including preview's Codex path.
     bodies = re.findall(r"ctx.rest\('/(?:codexlive/)?session',\s*\{\s*method: 'POST',\s*body: (\{[^\n]+?\}),", source)
     assert len(bodies) == 3
-    locale_setup = source[source.index('const SENTINEL_DEFAULT ='):source.index('// Allowance')]
+    locale_setup = source[source.index('const SENTINEL_HOST ='):source.index('// Allowance')]
     keys = source[source.index('const KEY_VOICE ='):source.index('const VOICES =')]
     script = 'const assert = require("node:assert/strict"); const navigator = {language: ' + repr(browser_locale) + '};' + locale_setup + keys
     script += 'const profile = null, voice = "cove", offer = {sdp: "stub"}, allowChat = true;'

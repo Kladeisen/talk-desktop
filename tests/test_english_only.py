@@ -58,8 +58,7 @@ function nodes(tree) {
 def test_browser_locale_always_renders_english_settings(language):
     desktop_eval(language, r'''
 const texts = nodes(plugin.ConfigForm({ctx})).filter(node => typeof node === 'string');
-// The engine and voice moved to the status-bar panel; the gear keeps an English pointer to it.
-for (const label of ['Voice engine and voice moved to the \u{1F43E} button in the status bar.', 'Microphone', 'Output', 'Work in the chat',
+for (const label of ['Voice engine', 'Voice', 'Microphone', 'Output', 'Work in the chat',
   'System default', 'Session', 'Sign in']) assert.ok(texts.includes(label), 'missing English label: ' + label);
 assert.ok(!texts.includes('Motor de voz'));
 ''')
@@ -71,8 +70,7 @@ def test_composer_tooltips_are_english(live, muted):
 Object.assign(plugin.bus, {live: LIVE, muted: MUTED, stage: 'connected'});
 const titles = nodes(plugin.ComposerLiveButton({ctx})).map(node => node.props?.title).filter(Boolean);
 assert.ok(titles.includes(LIVE ? 'Hang up Live Voice' : 'Live Voice — click to talk'));
-assert.ok(titles.includes('Live Voice: microphone, output, chat handoff'))
-assert.ok(!titles.some(title => title.startsWith('Configure Live Voice')));
+assert.ok(titles.includes('Configure Live Voice (bot, voice, microphone, output)'));
 if (LIVE) {
   assert.ok(titles.includes(MUTED ? 'Unmute microphone' : 'Mute microphone'));
   assert.ok(titles.includes('Live transcript'));
