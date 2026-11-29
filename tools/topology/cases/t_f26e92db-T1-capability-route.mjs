@@ -15,7 +15,6 @@ import vm from 'node:vm'
 import { createWorld } from '../world.mjs'
 import { load, PLUGIN_PATH, SliceError } from '../slices.mjs'
 
-export const TODO_T1 = 't_f26e92db T1: probe pop-out capability on the local backend'
 
 // Capabilities replies as the report's offline Broker.capabilities() calls returned them.
 export const CAPS = {
@@ -99,7 +98,6 @@ export default {
   tests: [
     ...['remote-viewer', 'hosted-here'].map(topology => ({
       name: `T1 ${topology}: Windows window loaded on a remote Linux route: no pop-out button (local broker says no), across route changes`,
-      todo: TODO_T1,
       run: () => followsLocal(topology, { local: CAPS.windowsOld, remote: CAPS.linux, shown: false }),
     })),
     // Control (passes today through hostWindows, installHostedBots' local probe; must survive the fix):
@@ -110,7 +108,6 @@ export default {
     },
     {
       name: 'T1 remote-viewer: the local backend comes up after load: a route change re-probes it and the pop-out button shows',
-      todo: TODO_T1,
       async run() {
         const w = createWorld('remote-viewer')
         w.intent.bots = false

@@ -16,7 +16,6 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { CAPS, cutPlugin as cut, loaded } from './t_f26e92db-T1-capability-route.mjs'
 
-const TODO_T2 = 't_f26e92db T2: show the local backend reason in the panel'
 const COMPONENTS = ['Popover', 'PopoverContent', 'PopoverTrigger', 'Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Switch', 'Button']
 
 function panelTree(w) {
@@ -98,7 +97,6 @@ export default {
   tests: [
     ...[CAPS.windowsOld, CAPS.windowsNew].map(local => ({
       name: `T2 remote-viewer: local backend refuses with "${local.reason}": the panel hint shows that reason`,
-      todo: TODO_T2,
       async run() {
         const w = await loaded('remote-viewer', { local, remote: CAPS.linux })
         assert.equal(w.companion().hostReason, local.reason, 'precondition: the local probe stored the reason')
