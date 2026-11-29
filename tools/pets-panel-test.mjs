@@ -352,7 +352,7 @@ test('Pets panel sits in the status bar, shows both sizes, applies live, saves a
     assert.equal(h.storage.get('botSize.v1'), '80', 'saving is debounced')
     await h.flush(null, 260)
     assert.equal(h.storage.get('botSize.v1'), '150')
-    await h.flush(() => [...h.w.document.querySelectorAll('button')].find(b => b.textContent === 'Reset').click(), 260)
+    await h.flush(() => [...h.w.document.querySelectorAll('button')].find(b => b.textContent === 'Reset sizes').click(), 260)
     assert.equal(h.$('[data-talk-pets]').textContent, '🐾 Pets & voice')
     assert.match(h.$('[data-talk-pets]').getAttribute('title'), /pet 100%, bot pets 100%/)
     assert.deepEqual([h.storage.get('petSize.v1'), h.storage.get('botSize.v1')], ['100', '100'])
@@ -507,14 +507,14 @@ test('size sliders show only for pets that are out; the other settings stay reac
   try {
     h.info.enabled = false
     await h.open()
-    assert.deepEqual([!!pet(), !!bots(), !!h.button('Reset')], [false, false, false], 'no pets: no size controls')
+    assert.deepEqual([!!pet(), !!bots(), !!h.button('Reset sizes')], [false, false, false], 'no pets: no size controls')
     assert.ok(h.$('[aria-label="Where bot pets appear"]'), 'the other settings stay')
     assert.match(h.$('[data-test-popover]').textContent, /Sizes show here while a pet is out/)
     h.info.enabled = true; await reopen()
     assert.deepEqual([!!pet(), !!bots()], [true, false], 'main pet only')
     h.info.enabled = false; await h.botsOn(); await reopen()
     assert.deepEqual([!!pet(), !!bots()], [false, true], 'bot pets only')
-    await h.flush(() => h.button('Reset').click(), 260)
+    await h.flush(() => h.button('Reset sizes').click(), 260)
     assert.equal(h.storage.get('botSize.v1'), '100')
     assert.deepEqual(h.requests.filter(r => r.method === 'pet.scale'), [], 'Reset leaves the hidden main size alone')
   } finally { await h.cleanup() }
@@ -580,9 +580,9 @@ test('Pets panel holds placement, bot lines and sub-agent progress on the same k
   try {
     await h.botsOn()
     await h.open()
-    assert.equal(h.$('[aria-label="Where bot pets appear"]').closest('[data-select-value]').dataset.selectValue, 'auto')
+    assert.equal(h.$('[aria-label="Where bot pets appear"] [aria-checked="true"]').dataset.place, 'auto')
     assert.equal(h.$('[data-talk-bot]'), null, 'desktop windows by default here')
-    await h.flush(() => h.$('[data-select-item="inapp"]').click(), 40)
+    await h.flush(() => h.$('[data-place="inapp"]').click(), 40)
     assert.equal(h.storage.get('botPlacement.v1'), 'inapp')
     assert.ok(h.$('[data-talk-bot]'), 'bot pets move inside Hermes')
     const lines = h.$('[aria-label="Bot status in the pet bubble"]')
@@ -598,8 +598,8 @@ test('Pets panel holds placement, bot lines and sub-agent progress on the same k
   const none = await setup({ desktopWindows: false })
   try {
     await none.flush(null, 20); await none.open()
-    assert.equal(none.$('[data-select-item="desktop"]').disabled, true)
-    assert.match(none.$('[data-test-popover]').textContent, /Desktop windows are not available on this system/)
+    assert.equal(none.$('[data-place="desktop"]').disabled, true)
+    assert.match(none.$('[data-test-popover]').textContent, /Pop-out isn't available on this system/)
   } finally { await none.cleanup() }
 })
 
@@ -607,11 +607,12 @@ test('Reset bot positions clears saved in-app spots and resets desktop windows o
   const h = await setup({ desktopWindows: false, store: { 'botPositions.v1': JSON.stringify({ alpha: [5, 5] }) } })
   try {
     await h.flush(null, 20); await h.open()
-    assert.equal(h.button('Reset bot positions').disabled, true, 'no bot pets showing')
+    assert.equal(h.$('[aria-label="Reset bot positions"]').textContent, 'Reset positions')
+    assert.equal(h.$('[aria-label="Reset bot positions"]').disabled, true, 'no bot pets showing')
     await h.botsOn()
     const box = h.$('[data-talk-bot]')
     assert.equal(box.style.left, '5px')
-    await h.flush(() => h.button('Reset bot positions').click())
+    await h.flush(() => h.$('[aria-label="Reset bot positions"]').click())
     assert.deepEqual(JSON.parse(h.storage.get('botPositions.v1')), {})
     assert.notEqual(box.style.left, '5px', 're-laid out at its default spot')
     assert.equal(h.run('liveController.snapshot().botReset'), 0, 'no desktop windows: nothing sent')
@@ -619,7 +620,7 @@ test('Reset bot positions clears saved in-app spots and resets desktop windows o
   const d = await setup()
   try {
     await d.botsOn(); await d.flush(null, 300); await d.open()
-    await d.flush(() => d.button('Reset bot positions').click(), 300)
+    await d.flush(() => d.$('[aria-label="Reset bot positions"]').click(), 300)
     assert.equal(d.pulses.at(-1).botReset, 1, 'the open desktop bot windows go back to their spots')
   } finally { await d.cleanup() }
 })
@@ -651,9 +652,10 @@ test('the panel is "Pets & voice": Codex Live is the default engine, labelled ho
     await h.open()
     assert.match(voicePanel(h), /^Pets & voice/)
     assert.equal(selected(h, 'Voice engine'), 'codex')
-    assert.deepEqual(items(h, 'Voice engine'), [['codex', 'Codex Live \u2014 ChatGPT subscription'], ['hermes', 'OpenAI Realtime \u2014 API key or Codex sign-in'], ['hermes-live', 'Hermes Live \u2014 your OpenAI key (~$0.05/min)']], 'labelled by what you pay with, not the shared model name')
+    assert.deepEqual(items(h, 'Voice engine'), [['codex', 'Codex Live'], ['hermes', 'OpenAI Realtime'], ['hermes-live', 'Hermes Live']], 'short engine names; what you pay with is the row value and tooltip')
     assert.equal(selected(h, 'Voice'), 'sol', 'Codex voices')
-    assert.match(voicePanel(h), /Applies to the next call/)
+    const tag = [...h.$('[data-talk-section="voice"] h3').querySelectorAll('[title]')].find(el => el.textContent === 'next call')
+    assert.equal(tag?.getAttribute('title'), 'Applies to the next call.')
     assert.equal(h.w.document.querySelectorAll('[aria-label="Voice engine"]').length, 1)
   } finally { await h.cleanup() }
 })
@@ -667,13 +669,14 @@ test('choosing Hermes Live saves the new value, explains why it cannot start yet
     assert.equal(selected(h, 'Voice engine'), 'hermes-live')
     const text = voicePanel(h)
     assert.match(text, /needs an OpenAI API key/i)
-    assert.match(text, /\$0\.05 per minute/)
-    assert.match(text, /Add an OpenAI API key in Hermes Settings \u2192 Keys \u2192 OpenAI API Key \(for Whisper STT \+ TTS\)/)
+    assert.match(h.$('[aria-label="Voice engine"]').getAttribute('title'), /\$0\.05 per minute/)
+    assert.match(text, /\$0\.05\/m/)
+    assert.match(text, /Needs an OpenAI API key in Hermes Settings \u2192 Keys \u2192 OpenAI API Key/)
     assert.ok(!text.includes(NO_KEY), 'the raw env-var reason is not shown as text')
     const reason = [...h.w.document.querySelectorAll('[data-test-popover] [title]')].find(el => el.getAttribute('title') === NO_KEY)
     assert.ok(reason, 'the raw reason stays as the tooltip')
     assert.equal(h.$('[aria-label="Voice"]'), null, 'Hermes picks the GPT-Live voice from its own settings')
-    assert.match(text, /Voice: marin \(set in Hermes settings\)/)
+    assert.match(text, /Voicemarin \(set in Hermes settings\)/)
     await h.open(); await h.open()
     assert.equal(selected(h, 'Voice engine'), 'hermes-live', 'the new value round-trips')
     assert.ok(h.requests.every(r => !/session|prompt/.test(r.method)), 'no call is started from settings')
@@ -682,7 +685,7 @@ test('choosing Hermes Live saves the new value, explains why it cannot start yet
   try {
     await ready.open()
     assert.ok(!voicePanel(ready).includes('Not available'), 'no warning once a key resolves')
-    assert.match(voicePanel(ready), /Voice: cedar/)
+    assert.match(voicePanel(ready), /Voicecedar \(set in Hermes settings\)/)
   } finally { await ready.cleanup() }
 })
 
@@ -692,7 +695,7 @@ test('old saved engines keep working: "hermes" stays the OpenAI Realtime lane wi
     await h.open()
     assert.equal(selected(h, 'Voice engine'), 'hermes')
     assert.equal(selected(h, 'Voice'), 'cedar')
-    assert.match(voicePanel(h), /OpenAI API key if one is set, otherwise your Codex sign-in/)
+    assert.match(h.$('[aria-label="Voice engine"]').getAttribute('title'), /OpenAI API key if one is set, otherwise your Codex sign-in/)
     await h.flush(() => h.$('[data-select-item="verse"]').click())
     assert.equal(h.storage.get('voice.v3'), 'verse')
     await h.flush(() => h.$('[data-select-item="codex"]').click())
@@ -712,7 +715,7 @@ test('the settings form holds the chat toggles but not the engine or voice, and 
     assert.equal(h.$('[aria-label="Voice"]'), null)
     assert.ok(!text.includes('moved to the'), 'no pointer note')
     assert.ok(!text.includes('Voice engine') && !text.includes('Codex Live-1') && !text.includes('gpt-realtime'), 'no engine field in the form')
-    assert.ok(text.includes('Work in the chat') && text.includes('Ask before sending to chat'), 'chat settings are in the form')
+    assert.ok(text.includes('Work in the chat') && text.includes('Ask before sending') && h.$('[aria-label="Ask before sending to chat"]'), 'chat settings are in the form')
     assert.equal(h.storage.get('engine.v1'), 'hermes-live', 'rendering the form does not rewrite the engine')
   } finally { await h.cleanup() }
 })
@@ -721,12 +724,12 @@ test('a remote chat can choose desktop bot windows when this machine hosts them'
   const h = await setup({ connection: 'remote-host', hostCapabilities: { desktopWindows: true, rendererHost: true } })
   try {
     await h.open()
-    const item = () => h.$('[data-select-item="desktop"]')
+    const item = () => h.$('[data-place="desktop"]')
     assert.equal(item().disabled, false, 'Desktop windows stays selectable off a local chat')
-    assert.match(h.$('[data-test-popover]').textContent, /while the chat stays on the other connection/)
+    assert.match(h.$('[data-test-popover]').textContent, /Pop-out opens on this machine/)
     await h.flush(() => item().click(), 20)
     assert.equal(h.storage.get('botPlacement.v1'), 'desktop', 'the choice is saved as-is')
-    assert.equal(h.$('[data-select-value]').getAttribute('data-select-value'), 'desktop', 'and shown back')
+    assert.equal(h.$('[aria-label="Where bot pets appear"] [aria-checked="true"]').dataset.place, 'desktop', 'and shown back')
   } finally { await h.cleanup() }
 })
 
@@ -735,9 +738,9 @@ test('a remote chat whose local backend cannot host keeps the pets inside Hermes
     const h = await setup({ connection: 'remote-host', hostCapabilities })
     try {
       await h.open()
-      assert.equal(h.$('[data-select-item="desktop"]').disabled, true, 'no host lease means no desktop choice')
+      assert.equal(h.$('[data-place="desktop"]').disabled, true, 'no host lease means no desktop choice')
       // No bridge at all: the failed local probe leaves its reason, which the hint now shows.
-      assert.match(h.$('[data-test-popover]').textContent, hostCapabilities ? /need the local backend/ : /can't open on this machine: Local backend unavailable/)
+      assert.match(h.$('[data-test-popover]').textContent, hostCapabilities ? /Pop-out needs the local backend/ : /Pop-out can't open here: Local backend unavailable/)
     } finally { await h.cleanup() }
   }
 })

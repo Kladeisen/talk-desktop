@@ -48,8 +48,10 @@ const textOf = node => {
   if (Array.isArray(node)) return node.map(textOf).join('')
   return kids(node).map(textOf).join('')
 }
-const isPlaceSelect = node => node?.type === 'Select' &&
-  kids(node).some(k => k?.type === 'SelectTrigger' && k.props?.['aria-label'] === 'Where bot pets appear')
+// The placement control: since t_475409de a "Show in" row (data-talk-place) holding the Auto | Window |
+// Hermes segment (role radiogroup, aria-label "Where bot pets appear") instead of a Select.
+const isPlaceSelect = node => node?.type === 'div' && node.props?.['data-talk-place'] !== undefined &&
+  JSON.stringify(node).includes('"aria-label":"Where bot pets appear"')
 
 // The placement hint: the first rendered sibling after the "Where bot pets appear" select, when it is
 // a div with text and no controls inside (today's muted hint; inline markup such as <strong> is fine).
@@ -85,9 +87,9 @@ const hintText = tree => placementHint(tree)?.text ?? '(no placement hint render
 
 // Synthetic trees for the checker controls.
 const el = (type, props = {}) => ({ type, props })
-const placeSelect = () => el('Select', { children: [
-  el('SelectTrigger', { 'aria-label': 'Where bot pets appear', children: el('SelectValue') }),
-  el('SelectContent', { children: [el('SelectItem', { value: 'desktop', children: 'Desktop windows' })] }),
+const placeSelect = () => el('div', { 'data-talk-place': '', children: [
+  el('span', { children: 'Show in' }),
+  el('div', { role: 'radiogroup', 'aria-label': 'Where bot pets appear', children: [el('button', { 'data-place': 'desktop', children: 'Window' })] }),
 ] })
 const REASON = 'No Windows desktop helper in this build yet'
 const OLD_HINT = 'Desktop windows are spawned by the backend, so they need the local backend. On this connection bot pets appear inside Hermes.'
@@ -110,14 +112,14 @@ export default {
       name: 'T2 control remote-viewer: the local backend hosts windows: the hint says they open from this machine',
       async run() {
         const w = await loaded('remote-viewer', { local: CAPS.linux, remote: CAPS.linux })
-        assert.equal(hintText(panelTree(w)), 'Desktop windows open from this machine while the chat stays on the other connection; bot pets use them.')
+        assert.equal(hintText(panelTree(w)), 'Pop-out opens on this machine')
       },
     },
     {
       name: 'T2 control hosted-here: on the local route a refusing local backend keeps the local-route hint',
       async run() {
         const w = await loaded('hosted-here', { local: CAPS.windowsOld, remote: CAPS.linux, route: LOCAL })
-        assert.equal(hintText(panelTree(w)), 'Desktop windows are not available on this system, so bot pets appear inside Hermes.')
+        assert.equal(hintText(panelTree(w)), "Pop-out isn't available on this system")
       },
     },
     // Checker controls: the reason anywhere but the hint node must not satisfy T2.

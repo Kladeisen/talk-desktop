@@ -165,7 +165,8 @@ test('happy path: a route switch saves the pre-teardown pets; Restore pets claim
     assert.match(h.line(), /^Closed when Hermes switched to remote-screen \(\d\d:\d\d\)$/)
     assert.doesNotMatch(h.line(), /crash|error/i)
     const button = h.restoreButton()
-    assert.equal(button.textContent, 'Restore pets')
+    assert.equal(button.textContent, 'Restore')
+    assert.equal(button.getAttribute('aria-label'), 'Restore pets', 'the short header action keeps its full accessible name')
     assert.equal(button.disabled, false)
     const claimsBefore = h.claims()
     let letClaim
@@ -194,7 +195,7 @@ test('claim refused (401 Owner unavailable): button re-enabled, server reason sh
   try {
     await h.open()
     await h.flush(() => h.restoreButton().click(), 150)
-    assert.equal(h.restoreButton().textContent, 'Restore pets')
+    assert.equal(h.restoreButton().textContent, 'Restore')
     assert.equal(h.restoreButton().disabled, false, 'the button can be tried again')
     assert.equal(h.alert(), 'Owner unavailable (401)')
     assert.equal(h.run('petCompanion.open'), false, 'the in-app pet is not hidden')
@@ -393,7 +394,7 @@ test('the broker note explains a teardown the renderer slept through; the render
   try {
     await h.open()
     assert.equal(h.line(), 'Closed after the pop-out lost its connection (' + hhmm(at) + ')')
-    assert.equal(h.restoreButton().textContent, 'Restore pets')
+    assert.equal(h.restoreButton().textContent, 'Restore')
   } finally { await h.cleanup() }
   log = []
   h = await setup({ log, storage: new Map([['teardown.v1', routeRecord()]]), bridge: hostBridge(log, { lastTeardown: note }) })
@@ -408,7 +409,7 @@ test('without a record (e.g. after a reload) the button still shows while Pippa 
   try {
     await h.open()
     assert.equal(h.line(), '', 'no reason line without a teardown')
-    assert.equal(h.restoreButton().textContent, 'Restore pets')
+    assert.equal(h.restoreButton().textContent, 'Restore')
     await h.flush(() => h.restoreButton().click(), 150)
     assert.equal(h.run('petCompanion.open'), true, 'fallback: Pippa pop-out on')
     assert.equal(h.run('botTracker.enabled()'), false, 'bots as they are configured now')

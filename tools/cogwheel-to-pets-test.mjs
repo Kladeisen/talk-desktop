@@ -16,7 +16,9 @@ const { jsx } = require('react/jsx-runtime')
 const { createRoot } = require('react-dom/client')
 const source = readFileSync(process.env.TALK_TEST_PLUGIN || new URL('../desktop/plugin.js', import.meta.url), 'utf8')
 const wait = ms => new Promise(r => setTimeout(r, ms))
-const SETTINGS_PATHS = ['/status', '/codex/status', '/codex/usage', '/voice/usage']
+// The usage reads (/codex/usage, /voice/usage) went with the Account section (t_475409de): never read.
+const SETTINGS_PATHS = ['/status', '/codex/status']
+const REMOVED_PATHS = ['/codex/usage', '/voice/usage']
 
 async function setup() {
   const dom = new JSDOM('<body><div id="root"></div></body>', { url: 'https://hermes.test', pretendToBeVisual: true })
@@ -111,23 +113,26 @@ test('every former gear item appears exactly once in the Pets & voice panel, in 
   try {
     const trigger = h.$('[data-talk-pets]')
     assert.equal(trigger.textContent, '\u{1F43E} Pets & voice')
-    assert.match(trigger.title, /voice, audio and account/)
+    assert.match(trigger.title, /Pets, voice and audio settings/)
     await h.open()
     const pop = h.popover()
     assert.ok(pop, 'panel opens'); assert.equal(pop.dataset.width, '300')
-    const once = ['Start Live Voice', 'connected', 'Work in the chat', 'Ask before sending to chat', 'Microphone', 'Output', 'Test',
-      'Audio', 'Account', 'Session', 'Usage', 'Live Voice · rolling 5 h', 'Codex · pro', 'Restart sign-in', 'Sign out', 'Voice', 'Pets & voice']
+    // The Account section (session, usage, sign-in/out) is gone by the user's decision (t_475409de).
+    const once = ['Start call', 'Work in the chat', 'Ask before sending', 'Mic', 'Output', 'Test',
+      'Pet', 'Bot pets', 'Audio', 'Pets & voice']
     for (const text of once) assert.equal(h.texts(pop, text).length, 1, `"${text}" appears exactly once`)
+    for (const gone of ['Account', 'Session', 'Usage', 'Restart sign-in', 'Sign out', 'Start Live Voice', 'connected'])
+      assert.equal(h.texts(pop, gone).length, 0, `"${gone}" is gone`)
     assert.equal(h.texts(pop, 'Live Voice').length, 0, 'the old popover title is gone')
     assert.equal(h.texts(pop, 'Mute microphone').length + h.texts(pop, 'Unmute microphone').length, 0, 'no extra mute button')
     const body = pop.textContent
     assert.equal(body.includes('moved to the'), false, 'neither "moved to the" note')
-    assert.equal(body.split("Voice talks to the pet's linked chat").length - 1, 1, 'linked-chat explainer once')
-    // Order: pets, bot pets, Voice (status, call, explainer, engine, voice, toggles), Audio, Account.
+    // Order: header (title, call pill), Pet, Bot pets, Voice (engine, voice, linked chat, toggles), Audio.
     const first = text => h.texts(pop, text)[0] || assert.fail('missing ' + text)
-    const seq = [first('Show Hermes pet'), pop.querySelector('[aria-label="Where bot pets appear"]'), first('Voice'), first('connected'), first('Start Live Voice'),
-      pop.querySelector('[aria-label="Voice engine"]'), pop.querySelector('[aria-label="Voice"]'), first('Work in the chat'), first('Ask before sending to chat'),
-      first('Audio'), first('Microphone'), first('Test'), first('Output'), first('Account'), first('Session'), first('Usage'), first('Codex · pro'), first('Restart sign-in'), first('Sign out')]
+    const seq = [first('Pets & voice'), first('Start call'), first('Pet'), first('Show Hermes pet'), first('Bot pets'), pop.querySelector('[aria-label="Where bot pets appear"]'),
+      first('Voice'), pop.querySelector('[aria-label="Voice engine"]'), pop.querySelector('[aria-label="Voice"]'), pop.querySelector('[data-talk-linked-chat]'),
+      first('Work in the chat'), first('Ask before sending'),
+      first('Audio'), first('Mic'), first('Test'), first('Output')]
     for (let i = 1; i < seq.length; i++) {
       assert.ok(seq[i - 1] && seq[i], 'node ' + i + ' present')
       assert.ok(seq[i - 1].compareDocumentPosition(seq[i]) & h.w.Node.DOCUMENT_POSITION_FOLLOWING, 'item ' + i + ' follows item ' + (i - 1))
@@ -143,9 +148,10 @@ test('the Voice section names the linked chat and Link this chat links the focus
     const link = () => h.texts(pop, 'Link this chat')[0]?.parentElement
     assert.equal(h.texts(pop, 'No linked chat').length, 1)
     assert.equal(link().disabled, true, 'nothing focused: nothing to link')
-    const explainer = h.texts(pop, "Voice talks to the pet's linked chat. The pet's chat button opens it; use Link this chat to switch.")
-    assert.equal(explainer.length, 1)
-    assert.ok(explainer[0].compareDocumentPosition(link()) & h.w.Node.DOCUMENT_POSITION_FOLLOWING, 'the row follows the explainer')
+    // The explainer is the row's tooltip now (no visible subtitle).
+    const row = pop.querySelector('[data-talk-linked-chat]')
+    assert.equal(row.getAttribute('title'), "Voice talks to the pet's linked chat. The pet's chat button opens it; use Link this chat to switch.")
+    assert.ok(row.contains(link()), 'the Link this chat action sits in that row')
     await h.flush(() => h.run("host.state.focusedSessionOwner.set({ connectionId: 'local', profile: 'default' }); host.state.focusedSessionProfile.set('default'); host.state.focusedStoredSessionId.set('stored-A'); host.state.focusedSessionId.set('chat-A')"), 20)
     assert.equal(link().disabled, false)
     await h.flush(() => link().click(), 20)
@@ -181,7 +187,7 @@ test('the panel call button uses the same controller start/stop path as the comp
     h.run('globalThis.__actions = []; liveController.action = async a => { globalThis.__actions.push(a.action) }')
     await h.flush(() => h.$('[data-talk-live-toggle]').click())
     await h.open()
-    const call = h.texts(h.popover(), 'Start Live Voice')[0].parentElement
+    const call = h.texts(h.popover(), 'Start call')[0].parentElement
     await h.flush(() => call.click())
     assert.deepEqual([...h.run('globalThis.__actions')], ['start', 'start'])
     await h.flush(() => h.run('bus.set({ live: true, stage: "connected" })'))
@@ -196,17 +202,17 @@ test('the panel call button shows Connecting… while the call negotiates, then 
   try {
     await h.open()
     const button = () => h.popover().querySelector('[data-talk-voice-call] button')
-    assert.equal(button().textContent, 'Start Live Voice'); assert.equal(button().disabled, false)
+    assert.equal(button().textContent, 'Start call'); assert.equal(button().disabled, false)
     // Both call paths publish this state during negotiation.
     await h.flush(() => h.run('bus.set({ live: true, stage: "offering" })'))
     assert.equal(button().textContent, 'Connecting…', 'negotiating shows Connecting…')
     assert.equal(button().disabled, true)
     assert.equal(h.texts(h.popover(), 'Hang up').length, 0, 'no Hang up while negotiating')
     await h.flush(() => h.run('bus.set({ live: true, stage: "connected" })'))
-    assert.equal(button().textContent, 'Hang up', 'connected shows Hang up')
+    assert.equal(button().textContent, 'Live · Hang up', 'connected shows Hang up')
     assert.equal(button().disabled, false, 'Hang up is enabled once connected')
     await h.flush(() => h.run('bus.set({ live: false, stage: "idle" })'))
-    assert.equal(button().textContent, 'Start Live Voice')
+    assert.equal(button().textContent, 'Start call')
   } finally { await h.cleanup() }
 })
 
@@ -225,6 +231,7 @@ test('settings reads (status, session, usage, devices) run only while the panel 
     assert.equal(h.deviceReads.length, 0)
     await h.open()
     for (const p of SETTINGS_PATHS) assert.ok(h.calls.includes(p), p + ' read while open')
+    for (const p of REMOVED_PATHS) assert.ok(!h.calls.includes(p), p + ' is never read (no usage UI)')
     assert.ok(h.deviceReads.length > 0, 'devices read while open')
     await h.flush(() => h.$('[data-talk-pets]').click(), 30)
     assert.equal(h.popover(), null, 'closed')

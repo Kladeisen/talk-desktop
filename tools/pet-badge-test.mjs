@@ -70,7 +70,7 @@ test('chat confirmation defaults on, persists, and changes no active call', asyn
     await render()
     assert.ok(ask(),'confirmation switch must be present')
     assert.equal(ask().getAttribute('aria-checked'),'true')
-    assert.match(h.w.document.body.textContent,/Applies to new calls/)
+    assert.match(ask().parentElement.querySelector('span[title]').getAttribute('title'),/Applies to new calls/)
     assert.equal(h.w.document.querySelectorAll('[role="switch"]')[1],ask())
     await h.flush(()=>ask().click())
     assert.equal(store.get('askBeforeChat.v1'),'0')
