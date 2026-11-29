@@ -97,27 +97,106 @@ def test_linux_launch_detaches_with_a_new_session(monkeypatch):
     assert module.helper_popen_options() == {'start_new_session': True}
 
 
-def test_windows_launch_uses_a_new_process_group(monkeypatch):
+def test_windows_launch_uses_a_new_process_group_without_a_console(monkeypatch):
     monkeypatch.setattr(module.os, 'name', 'nt')
     monkeypatch.setattr(module.subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x200, raising=False)
-    assert module.helper_popen_options() == {'creationflags': 0x200}
+    monkeypatch.setattr(module.subprocess, 'CREATE_NO_WINDOW', 0x08000000, raising=False)
+    assert module.helper_popen_options() == {'creationflags': 0x200 | 0x08000000}
 
 
-def test_win32_has_no_desktop_windows_yet(monkeypatch, no_subprocess):
+def test_popen_options_follow_the_probe_platform_not_this_os(monkeypatch):
+    # The broker passes the probe's platform, so a mocked win32 gets the Windows flags on Linux
+    # (literal fallbacks: Linux has no CREATE_* constants) and Linux never gets creationflags.
+    monkeypatch.setattr(module.os, 'name', 'posix')
+    monkeypatch.delattr(module.subprocess, 'CREATE_NEW_PROCESS_GROUP', raising=False)
+    monkeypatch.delattr(module.subprocess, 'CREATE_NO_WINDOW', raising=False)
+    assert module.helper_popen_options('win32') == {'creationflags': 0x00000200 | 0x08000000}
+    assert module.helper_popen_options('linux') == {'start_new_session': True}
+    monkeypatch.setattr(module.os, 'name', 'nt')
+    assert module.helper_popen_options('linux') == {'start_new_session': True}
+
+
+def win32_without_helper(monkeypatch):
+    """A Windows backend whose plugin root ships no usable helper (no helper.py or no DLL for its arch)."""
     monkeypatch.setattr(module.sys, 'platform', 'win32')
+    monkeypatch.setattr(module, 'windows_helper', lambda root=None: None)
+    for name in ('SSH_CONNECTION', 'SSH_CLIENT'):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_win32_without_a_helper_has_no_desktop_windows(monkeypatch, no_subprocess):
+    win32_without_helper(monkeypatch)
     assert module.Broker.capabilities() == {'desktopWindows': False, 'rendererHost': True, 'platform': 'win32', 'reason': 'No Windows desktop helper in this build yet'}
 
 
 def test_win32_with_a_helper_reports_desktop_windows(tmp_path, monkeypatch, no_subprocess):
     monkeypatch.setattr(module.sys, 'platform', 'win32')
+    for name in ('SSH_CONNECTION', 'SSH_CLIENT'):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(module, 'windows_helper', lambda root=None: ['C:\\helper.exe'])
     assert module.Broker.capabilities() == {'desktopWindows': True, 'rendererHost': True, 'platform': 'win32', 'reason': ''}
-    probe = module.Broker(tmp_path).helper_probe()
-    assert probe['ok'] and probe['argv'] == ['C:\\helper.exe']
+    probe = module.helper_runtime(tmp_path)
+    assert probe['ok'] and probe['argv'] == ['C:\\helper.exe'] and probe['env'] == module.windows_helper_env()
 
 
-def test_windows_helper_seam_ships_empty():
-    assert module.windows_helper() is None
+def test_windows_helper_is_file_checks_only(tmp_path, monkeypatch, no_subprocess):
+    import platform
+    win = tmp_path/'companion'/'win'
+    (win/'x64').mkdir(parents=True)
+    monkeypatch.setattr(platform, 'machine', lambda: 'AMD64')
+    assert module.windows_helper(tmp_path) is None  # no helper.py, no DLL
+    (win/'helper.py').write_text('')
+    assert module.windows_helper(tmp_path) is None  # no DLL
+    (win/'x64'/'WebView2Loader.dll').write_bytes(b'MZ')
+    assert module.windows_helper(tmp_path) == [module.sys.executable, '-I', str(win/'helper.py')]
+    for machine, ok in (('arm64', False), ('x86', False), ('', False), ('amd64', True)):
+        monkeypatch.setattr(platform, 'machine', lambda m=machine: m)
+        assert (module.windows_helper(tmp_path) is not None) is ok, machine
+    (win/'x64'/'WebView2Loader.dll').unlink(); (win/'x64'/'WebView2Loader.dll').mkdir()
+    monkeypatch.setattr(platform, 'machine', lambda: 'AMD64')
+    assert module.windows_helper(tmp_path) is None  # a directory is not the DLL
+
+
+def test_windows_helper_env_is_an_allowlist():
+    parent = {'SYSTEMROOT': 'D:\\Win', 'TEMP': 'D:\\t', 'USERNAME': 'u', 'PATH': 'C:\\evil', 'PYTHONHOME': 'x',
+              'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS': '--remote-debugging-port=9222', 'SSH_AUTH_SOCK': 'p', 'OPENAI_API_KEY': 'k'}
+    assert module.windows_helper_env(parent) == {'SYSTEMROOT': 'D:\\Win', 'TEMP': 'D:\\t', 'USERNAME': 'u',
+        'PATH': 'D:\\Win\\System32;D:\\Win', 'WEBVIEW2_DEFAULT_BACKGROUND_COLOR': '00000000'}
+    assert module.windows_helper_env({})['PATH'] == 'C:\\Windows\\System32;C:\\Windows'
+
+
+@pytest.mark.parametrize('stdout, runtime', [
+    ('WebView2 131.0.2903.70\n', 'WebView2 131.0.2903.70/Win32'),
+    ('\nWebView2 120.0.1 beta\nmore\n', 'WebView2 120.0.1 beta/Win32'),
+    ('WebView2 <script>\n', 'WebView2 script/Win32'),
+    ('something else\n', 'WebView2/Win32'),
+    ('', 'WebView2/Win32'),
+])
+def test_win32_runtime_label_comes_from_the_check(tmp_path, monkeypatch, stdout, runtime):
+    monkeypatch.setattr(module.sys, 'platform', 'win32')
+    monkeypatch.setattr(module, 'windows_helper', lambda root=None: ['py', '-I', 'helper.py'])
+    for name in ('SSH_CONNECTION', 'SSH_CLIENT'):
+        monkeypatch.delenv(name, raising=False)
+    class Done:
+        returncode = 0
+    Done.stdout = stdout
+    monkeypatch.setattr(module.subprocess, 'run', lambda argv, **kw: Done())
+    assert module.helper_runtime(tmp_path, check=True)['runtime'] == runtime
+    assert module.helper_runtime(tmp_path)['runtime'] == 'WebView2/Win32'  # cheap path: no --check
+
+
+@pytest.mark.parametrize('error', [FileNotFoundError('python.exe'), module.subprocess.TimeoutExpired('helper.py', 10)])
+def test_win32_check_that_cannot_run_is_the_webview2_503(tmp_path, monkeypatch, error):
+    monkeypatch.setattr(module.sys, 'platform', 'win32')
+    monkeypatch.setattr(module, 'windows_helper', lambda root=None: ['py', '-I', 'helper.py'])
+    for name in ('SSH_CONNECTION', 'SSH_CLIENT'):
+        monkeypatch.delenv(name, raising=False)
+    def run(argv, **kwargs):
+        raise error
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    with pytest.raises(module.HTTPException) as caught:
+        module.Broker(tmp_path).runtime()
+    assert (caught.value.status_code, caught.value.detail) == (503, module.WINDOWS_NO_WEBVIEW2 + module.POPOUT_HINT)
 
 
 def test_other_platforms_get_the_generic_reason(monkeypatch, no_subprocess):
@@ -126,7 +205,7 @@ def test_other_platforms_get_the_generic_reason(monkeypatch, no_subprocess):
 
 
 def test_win32_runtime_and_launch_refuse_with_the_popout_hint(tmp_path, monkeypatch, no_subprocess):
-    monkeypatch.setattr(module.sys, 'platform', 'win32')
+    win32_without_helper(monkeypatch)
     broker, owner = owner_broker(tmp_path)
     try:
         for call in (broker.runtime, lambda: broker.launch(owner)):
@@ -152,7 +231,8 @@ def test_the_probe_is_the_only_platform_check_in_the_broker():
     lines = [n for n, line in enumerate(source.splitlines(), 1) if 'sys.platform' in line]
     probe = source.split('def helper_runtime(', 1)[1].split('\ndef ', 1)[0]
     assert len(lines) == 1 and 'sys.platform' in probe
-    # Linux never evaluates the Windows-only constant: it sits behind the os.name == 'nt' branch.
+    # Windows-only constants are read through getattr with their literal values, in one place.
     options = source.split('def helper_popen_options(', 1)[1].split('\ndef ', 1)[0]
-    assert re.search(r"if os\.name == 'nt':\n\s+return \{'creationflags': getattr\(subprocess, 'CREATE_NEW_PROCESS_GROUP'", options)
-    assert source.count('CREATE_NEW_PROCESS_GROUP') == 1
+    assert "getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x00000200) | getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)" in options
+    assert source.count('CREATE_NEW_PROCESS_GROUP') == 1 and source.count('CREATE_NO_WINDOW') == 1
+    assert "helper_popen_options(probe.get('platform'))" in source  # launch follows the probe, not os.name

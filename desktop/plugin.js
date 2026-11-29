@@ -2768,7 +2768,7 @@ function PetLiveBadge() {
     popout.setAttribute('data-talk-pet-action', 'popout')
     popout.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M14 3h7v7M21 3l-9 9M10 5H4v15h15v-6"/></svg>'
     popout.addEventListener('pointerdown', e => e.stopPropagation())
-    popout.addEventListener('click', e => { e.stopPropagation(); if (!popout.disabled) void petCompanion.toggle() })
+    popout.addEventListener('click', e => { e.stopPropagation(); if (!popout.disabled) void Promise.resolve(petCompanion.probeDesktop?.(30000)).catch(() => {}).then(() => petCompanion.toggle()) })
     const paintPopout = () => {
       popout.disabled = petCompanion.busy
       // No desktop pop-out here (Windows, macOS, non-layer-shell Linux) and no local host for a
@@ -4375,6 +4375,8 @@ function PetsPanel({ ctx }) {
       jsx('div', { style: { ...muted, lineHeight: 1.3, margin: '4px 0 10px' }, children: remoteBackend
         ? petCompanion.hostWindows === true
           ? 'Desktop windows open from this machine while the chat stays on the other connection; bot pets use them.'
+          : petCompanion.hostReason
+          ? `Desktop windows can't open on this machine: ${petCompanion.hostReason}. Bot pets appear inside Hermes.`
           : 'Desktop windows are spawned by the backend, so they need the local backend. On this connection bot pets appear inside Hermes.'
         : noDesktopWindows
         ? 'Desktop windows are not available on this system, so bot pets appear inside Hermes.'
@@ -4705,17 +4707,33 @@ function installInAppBots(ctx) {
   window.addEventListener('talk-desktop:state', render)
   window.addEventListener('talk-desktop:bots', onBots)
   window.addEventListener('resize', onResize)
-  // Whether this backend can open the plugin's own desktop windows (Linux layer-shell only).
-  Promise.resolve(ctx.rest?.('/companion/capabilities', { method: 'POST', body: {}, timeoutMs: 6000 })).then(reply => {
-    if (disposed || typeof reply?.desktopWindows !== 'boolean') return
-    petCompanion.desktopWindows = reply.desktopWindows
-    petCompanion.desktopReason = String(reply.reason || '').slice(0, 160)
-    window.dispatchEvent(new CustomEvent('talk-desktop:companion'))
-    window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
-  }).catch(() => {})
+  // Whether THIS machine's backend can open the plugin's own desktop windows (Linux layer-shell only).
+  // The pop-out only launches on the local backend, so ask it over the app bridge, not the active
+  // route; re-ask on every route change (a fresh app may spawn it late) and before a stale click.
+  let probedAt = 0, probeGen = 0
+  const probe = () => {
+    const gen = ++probeGen; probedAt = Date.now()
+    const set = (windows, reason) => {
+      if (disposed || gen !== probeGen) return
+      // The newest local answer is the same backend the hosted path uses: a refusal (or no bridge)
+      // also ends an older hostWindows:true, so neither the button nor a click acts on it.
+      const hostOff = windows === false && (petCompanion.hostWindows === true || petCompanion.hostReason !== reason)
+      if (!hostOff && windows === petCompanion.desktopWindows && reason === petCompanion.desktopReason) return
+      if (windows === false) { petCompanion.hostWindows = false; petCompanion.hostReason = reason }
+      petCompanion.desktopWindows = windows; petCompanion.desktopReason = reason
+      window.dispatchEvent(new CustomEvent('talk-desktop:companion'))
+      window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
+    }
+    return petHostBridge('/companion/capabilities', {}, 6000).then(reply => {
+      if (typeof reply?.desktopWindows === 'boolean') set(reply.desktopWindows, String(reply.reason || '').slice(0, 160))
+    }, () => set(false, 'Local backend unavailable'))
+  }
+  petCompanion.probeDesktop = (maxAgeMs = 0) => disposed || Date.now() - probedAt < maxAgeMs ? Promise.resolve() : probe()
+  const offRoute = host.state.connectionId?.listen?.(() => { void probe() })
+  void probe()
   schedule()
   return () => {
-    disposed = true; clearTimeout(timer)
+    disposed = true; clearTimeout(timer); offRoute?.()
     window.removeEventListener('talk-desktop:state', render)
     window.removeEventListener('talk-desktop:bots', onBots)
     window.removeEventListener('resize', onResize)
