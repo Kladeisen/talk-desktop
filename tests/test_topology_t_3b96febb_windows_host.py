@@ -19,8 +19,7 @@ covers the broker half on that Windows backend. Settled design (fix card t_c2174
 Standalone: no H2 fixtures. Every platform input is mocked (sys.platform, platform.machine, env,
 subprocess.run / Popen), so it runs on Linux CI. Each test loads a fresh copy of the broker from a
 fake plugin root in tmp (dashboard/ copied there), so the broker's own default root is the fake one.
-The xfail cases are strict and accept only an AssertionError, so they fail for the asserted reason
-and not for a missing name; the controls pass on d7257ba, on 60abbdc and after the fix.
+Promoted from strict xfail to plain tests by the W3a fix (t_c21748ab); the controls passed before it too.
 """
 import importlib.util
 import platform
@@ -36,7 +35,6 @@ import pytest
 import fastapi  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
-W3 = pytest.mark.xfail(strict=True, raises=AssertionError, reason='t_3b96febb W3: Windows local backend hosts pop-out windows')
 
 CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW = 0x00000200, 0x08000000
 PARENT_ENV = {
@@ -139,7 +137,6 @@ def helper_argv(root):
 
 # ── (a) both files, AMD64: desktop windows ──────────────────────────────
 
-@W3
 @pytest.mark.parametrize('machine', ['AMD64', 'amd64', 'ARM64'])
 def test_a_win32_with_helper_and_webview2_loader_has_desktop_windows(tmp_path, monkeypatch, spawn, machine):
     root = plugin_root(tmp_path)
@@ -181,7 +178,6 @@ def test_b_win32_without_a_usable_helper_has_no_desktop_windows(tmp_path, monkey
 
 # ── (c) launch: argv, creation flags, allowlisted env ───────────────────
 
-@W3
 def test_c_win32_launch_popens_the_helper_detached_with_an_allowlisted_env(tmp_path, monkeypatch, spawn):
     root = plugin_root(tmp_path)
     windows(monkeypatch)
@@ -208,7 +204,6 @@ def test_c_win32_launch_popens_the_helper_detached_with_an_allowlisted_env(tmp_p
 
 # ── (d) --check fails: WebView2 runtime missing ─────────────────────────
 
-@W3
 def test_d_win32_check_failure_is_a_503_naming_the_webview2_runtime(tmp_path, monkeypatch, spawn):
     root = plugin_root(tmp_path)
     windows(monkeypatch)
@@ -232,7 +227,6 @@ def test_d_win32_check_failure_is_a_503_naming_the_webview2_runtime(tmp_path, mo
 
 # ── (e) win32 inside an SSH session: refused like T3 on Linux ───────────
 
-@W3
 @pytest.mark.parametrize('ssh', [('env', 'SSH_CONNECTION'), ('env', 'SSH_CLIENT'), ('argv', '--ssh-session-token-file')], ids=lambda s: s[1])
 def test_e_win32_backend_in_an_ssh_session_refuses_desktop_windows(tmp_path, monkeypatch, spawn, ssh):
     root = plugin_root(tmp_path)  # a usable helper: only the SSH signal may refuse

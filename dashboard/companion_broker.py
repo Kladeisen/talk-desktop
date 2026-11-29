@@ -78,13 +78,58 @@ def ssh_session():
     return bool(os.environ.get('SSH_CONNECTION') or os.environ.get('SSH_CLIENT')) or '--ssh-session-token-file' in sys.argv
 
 
-def windows_helper(root=None):
-    """Seam for the future Windows desktop helper: its launch argv, or None when none ships.
+WINDOWS_NO_WEBVIEW2 = 'Missing Windows runtime: Microsoft Edge WebView2 Runtime'
+# Copied from the parent only if set; everything else (other WEBVIEW2_*, PYTHON*, SSH_*) stays out.
+WINDOWS_ENV_ALLOWED = ('SYSTEMROOT', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'TEMP', 'TMP', 'USERNAME')
+WINDOWS_ARCH = {'AMD64': 'x64', 'ARM64': 'arm64'}
 
-    No Windows helper exists in this build, so this returns None and win32 reports
-    desktopWindows false. A later build returns the helper's argv here.
+
+def windows_helper(root=None):
+    """The Windows desktop helper's launch argv, or None when this plugin root ships none.
+
+    File checks only (no subprocess): companion/win/helper.py and the WebView2Loader.dll for this
+    machine's architecture. -I: the bundled interpreter ignores PYTHON* and the user site.
     """
-    return None
+    import platform
+    root = Path(root) if root is not None else Path(__file__).resolve().parent.parent
+    arch = WINDOWS_ARCH.get(platform.machine().upper())
+    win = root/'companion'/'win'
+    helper = win/'helper.py'
+    if not arch or not helper.is_file() or not (win/arch/'WebView2Loader.dll').is_file():
+        return None
+    return [sys.executable, '-I', str(helper)]
+
+
+def windows_helper_env(environ=None):
+    """The Windows helper's environment: an allowlist, a system-only PATH and a transparent
+    WebView2 background from the first frame (no white flash)."""
+    environ = os.environ if environ is None else environ
+    env = {name: environ[name] for name in WINDOWS_ENV_ALLOWED if name in environ}
+    system_root = env.get('SYSTEMROOT') or 'C:\\Windows'
+    env['PATH'] = f'{system_root}\\System32;{system_root}'
+    env['WEBVIEW2_DEFAULT_BACKGROUND_COLOR'] = '00000000'
+    return env
+
+
+def windows_runtime(root, check, refuse):
+    """helper_runtime()'s win32 branch. check=True runs the helper's --check (WebView2 runtime)."""
+    argv = windows_helper(root)
+    if not argv:
+        return refuse(WINDOWS_NO_HELPER + (POPOUT_HINT if check else ''))
+    env = windows_helper_env()
+    runtime = 'WebView2/Win32'
+    if check:
+        try:
+            result = subprocess.run(argv + ['--check'], env=env, capture_output=True, text=True, timeout=10, creationflags=helper_popen_options('win32')['creationflags'])
+        except (OSError, subprocess.TimeoutExpired):
+            return refuse(WINDOWS_NO_WEBVIEW2 + POPOUT_HINT)
+        if result.returncode:
+            return refuse(WINDOWS_NO_WEBVIEW2 + POPOUT_HINT)
+        first = next((line.strip() for line in (getattr(result, 'stdout', None) or '').splitlines() if line.strip()), '')
+        version = re.sub(r'[^0-9A-Za-z.\- ]', '', first[len('WebView2 '):])[:40].strip() if first.startswith('WebView2 ') else ''
+        if version:
+            runtime = f'WebView2 {version}/Win32'
+    return {'ok': True, 'reason': '', 'argv': list(argv), 'env': env, 'runtime': runtime, 'platform': 'win32'}
 
 
 def helper_runtime(root=None, check=False):
@@ -98,17 +143,14 @@ def helper_runtime(root=None, check=False):
     root = Path(root) if root is not None else Path(__file__).resolve().parent.parent
     def refuse(reason):
         return {'ok': False, 'reason': reason, 'argv': None, 'env': None, 'runtime': '', 'platform': platform}
-    if platform == 'win32':
-        argv = windows_helper(root)
-        if not argv:
-            return refuse(WINDOWS_NO_HELPER + (POPOUT_HINT if check else ''))
-        return {'ok': True, 'reason': '', 'argv': list(argv), 'env': None, 'runtime': 'Windows desktop helper', 'platform': platform}
-    if not platform.startswith('linux'):
+    if platform != 'win32' and not platform.startswith('linux'):
         return refuse(f'Desktop pet windows are not supported on {platform} yet' + (POPOUT_HINT if check else ''))
     if ssh_session() and os.environ.get(SSH_WINDOWS_OVERRIDE) != '1':
-        # Before the display lookup: its XDG_RUNTIME_DIR fallback would find the host user's own
-        # compositor, and the window would open on this machine's screen, not the viewer's.
+        # Before the display lookup / the Windows helper: its XDG_RUNTIME_DIR fallback would find the
+        # host user's own compositor, and the window would open on this machine's screen, not the viewer's.
         return refuse(SSH_NO_WINDOWS + (POPOUT_HINT if check else ''))
+    if platform == 'win32':
+        return windows_runtime(root, check, refuse)
     display = wayland_display()
     if not display:
         return refuse('The pop-out pet currently requires Linux Wayland layer-shell' if check else 'Desktop pet windows need a Wayland layer-shell compositor')
@@ -131,11 +173,15 @@ def helper_runtime(root=None, check=False):
     return {'ok': True, 'reason': '', 'argv': ['/usr/bin/python', helper], 'env': env, 'runtime': 'GTK3/WebKit2/native Wayland', 'platform': platform}
 
 
-def helper_popen_options():
-    """Detach the helper from the backend's process group: a new session on POSIX,
-    a new process group on Windows."""
-    if os.name == 'nt':
-        return {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+def helper_popen_options(platform=None):
+    """Detach the helper from the backend's process group: a new session on POSIX, a new process
+    group without a console window on Windows (python.exe is a console binary).
+
+    platform: the probe's platform value (helper_runtime()['platform']); None means this OS.
+    The Windows constants fall back to their literal values, so Linux never needs them.
+    """
+    if platform == 'win32' or (platform is None and os.name == 'nt'):
+        return {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0x00000200) | getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)}
     return {'start_new_session': True}
 
 
@@ -850,7 +896,7 @@ class Broker:
                 self.server.daemon_threads=True
                 threading.Thread(target=self.server.serve_forever,daemon=True).start()
                 self.ready.clear()
-                self.child=subprocess.Popen(probe['argv'],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=probe['env'],**helper_popen_options())
+                self.child=subprocess.Popen(probe['argv'],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=probe['env'],**helper_popen_options(probe.get('platform')))
                 bootstrap={'url':f'http://127.0.0.1:{self.server.server_port}','token':self.view_token,'root':str(self.root)}
                 self.child.stdin.write((json.dumps(bootstrap)+'\n').encode());self.child.stdin.close()
                 if not self.ready.wait(5) or self.child.poll() is not None:
