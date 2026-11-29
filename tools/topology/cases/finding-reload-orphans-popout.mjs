@@ -20,8 +20,9 @@ export default {
       },
     },
     {
+      // Fixed by t_ab8ab88a: the palette's Pop out pet runs Restore pets here, which asks again while
+      // the orphaned lease refuses the claim (409) until it expires, within the restore's own time.
       name: 'hosted-here: a pop-out pressed right after a reload opens (no 409 from the orphaned lease)',
-      todo: TODO,
       async run() {
         const w = await createWorld('hosted-here').boot()
         w.reload()
