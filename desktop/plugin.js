@@ -2,7 +2,7 @@
 // OpenAI Realtime (gpt-realtime-2.1, stored as 'hermes') and Hermes Live (Hermes' own GPT-Live) as alternatives.
 // No floating window: button + button popover.
 // v21: follow-window bot selection, hardened delegation, microphone test, iMessage-style transcript bubbles.
-// Config: gear beside the mic → native Desktop Popover (its own portal, no clipping) with native Selects.
+// Config: the status-bar 🐾 Pets & voice popover (its own portal, no clipping) with native Selects.
 // Waveform: bars react to real WebAudio spectrum + WebRTC getStats level fallback — never random.
 // Live: navy circle, soft blue ring; hover → red (hang up). Loading: rotating blue ring.
 // Live transcript (oai-events channel), voice tools (/tool relay), Codex usage in settings.
@@ -155,6 +155,9 @@ function clearTranscript() { transcript = []; _bumpTranscript() }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let _delegating = null
+// Chats (runtime session ids) whose next reply goes back to the voice as delegateToChat's tool output,
+// counted per in-flight delegation; the live-updates queue does not speak those replies a second time.
+const _delegateWaiting = new Map()
 
 // Voice → Chat: send the request to the FOCUSED chat (the real agent replies there,
 // with visible streaming in the window), then return the reply text to read aloud.
@@ -173,6 +176,7 @@ async function delegateToChat(text, owner = liveController?.owner(), ctx = null)
   if (owner && owner.profile !== atomGet(host.state.focusedSessionProfile)) return 'Associated voice owner unavailable.'
   if (!sid) return 'No conversation is open in the window. Tell the user to open the chat where they want to work and repeat the request.'
   _delegating = { text: req, at: Date.now() }
+  _delegateWaiting.set(sid, (_delegateWaiting.get(sid) || 0) + 1)
   pushTranscript('tool', 'working in the chat…')
   let acc = ''
   let settled = false
@@ -238,6 +242,8 @@ async function delegateToChat(text, owner = liveController?.owner(), ctx = null)
     return out ? out.slice(0, 4000) : 'The agent finished without visible text.'
   } finally {
     _delegating = null
+    const waiting = (_delegateWaiting.get(sid) || 1) - 1
+    if (waiting > 0) _delegateWaiting.set(sid, waiting); else _delegateWaiting.delete(sid)
     for (const u of unsubs) { try { u() } catch {} }
   }
 }
@@ -502,12 +508,32 @@ function handleRealtimeEvent(msg, dc, ctx, call) {
 // on the chat session that subscribed to the card. Only that chat's notices are spoken.
 // Notice text: '<glyph> [<board>] @<assignee> Kanban <id> <rest>' (board and assignee optional).
 const _KANBAN_RE = /^\s*(?:\S+\s+)?(?:\[([^\]]*)\]\s+)?(?:@\S+\s+)?Kanban\s+(t_[0-9a-z]+)\s*(.*)$/is
+// Whether a notice is a card notice, and its fallback wording: never the card id (said by title once
+// the card is read, see _kanbanCardSpeech).
 function _kanbanSpeech(text) {
   const m = _KANBAN_RE.exec(String(text || ''))
   if (!m) return ''
-  const id = m[2]
   const rest = String(m[3] || '').replace(/\s+/g, ' ').trim().slice(0, 300)
-  return 'Kanban card ' + id + ' ' + (rest || 'changed state')
+  return 'A Kanban card ' + (rest || 'changed state')
+}
+// A chat notice as speech, by the card's title from the board read (res.task) when there is one.
+// Blocked waiting for input says it needs the user's answer.
+function _kanbanCardSpeech(text, res) {
+  const m = _KANBAN_RE.exec(String(text || ''))
+  if (!m) return ''
+  const n = _kanbanNotice(text), task = res?.task || null
+  const rest = String(m[3] || '').replace(/\s+/g, ' ').trim()
+  const needsInput = /needs?[\s_-]*input|waiting (?:for|on) (?:your )?(?:input|answer)|needs your (?:answer|approval)/i.test(rest) ||
+    task?.kind === 'needs_input' || res?.ev?.payload?.kind === 'needs_input'
+  let detail = rest.replace(/^→\s*\S+/, '').replace(/^(?:done|blocked|gave\s+up|worker\s+crashed|crashed|timed\s+out)\b/i, '').replace(/^[\s:—–-]+/, '')
+  if (needsInput) detail = detail.replace(/^needs?[\s_-]*input\b[\s:—–-]*/i, '')
+  const verb = n.status === 'done' ? 'is done'
+    : n.status === 'blocked' ? (needsInput ? 'is blocked and needs your answer' : /^gave\s+up\b/i.test(rest) ? 'gave up' : 'is blocked')
+    : n.status === 'crashed' ? 'stopped because its worker crashed' : n.status === 'timed_out' ? 'timed out'
+    : n.status ? 'moved to ' + n.status.replace(/_/g, ' ') : 'changed state'
+  const title = String(task?.title || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  const board = String(n.board || (Array.isArray(res?.ns) ? res.ns[2] || '' : '')).trim()
+  return (title ? 'Kanban card "' + title + '"' : 'A Kanban card') + (board ? ' on project ' + board : '') + ' ' + verb + (detail ? ': ' + detail.slice(0, 300) : '')
 }
 // What a chat notice is about, in board terms: { board, id, status } where status is the status the
 // card entered ('done — …' and '→ done' are done, 'blocked…' and 'gave up…' are blocked, '→ x' is x),
@@ -584,8 +610,9 @@ async function _kanbanResolve(fetchApi, scope, board, id, notice) {
     const r = await fetchApi('/tasks/' + encodeURIComponent(id) + '?board=' + encodeURIComponent(slug))
     if (r?.task?.id && r.task.id !== id) throw new Error('another card')
     const ev = _kanbanEventOf(r && r.events, notice)
-    if (!ev && !named) return { ns: _kanbanNs(scope, null), ev: null }
-    return { ns: _kanbanNs(scope, slug), ev }
+    const task = r?.task && typeof r.task === 'object' ? r.task : null
+    if (!ev && !named) return { ns: _kanbanNs(scope, null), ev: null, task }
+    return { ns: _kanbanNs(scope, slug), ev, task }
   } catch { return { ns: _kanbanNs(scope, named || null), ev: null } }
 }
 // Speak (via deliver(), which returns true only when the notice went out) unless the event was
@@ -612,10 +639,10 @@ function _kanbanAnnounce(reg, res, id, status, heardAt, deliver) {
   if (reg) reg.set(key || u, key ? true : heardAt)
   return true
 }
-// Push one background notice into the live call. True only when the channel was open and every send went out.
-function _kanbanDeliver(dc, eng, speech, hint) {
+// One background message on the engine's own channel: context for Codex Live, commentary for Hermes
+// Live, a system item plus a response for the realtime engines. True only when every send went out.
+function _liveTransport(dc, eng, say) {
   if (!dc || dc.readyState !== 'open') return false
-  const say = '[Background notification, not from the user] ' + speech + '. Tell the user this in one or two short natural sentences, in English. ' + hint
   try {
     if (eng === 'hermes-live') _liveSend(dc, 'session.commentary.append', null, say)
     else if (eng === 'codex') dc.send(JSON.stringify({ type: 'session.context.append', content: [{ type: 'input_text', text: say }] }))
@@ -624,20 +651,27 @@ function _kanbanDeliver(dc, eng, speech, hint) {
       dc.send(JSON.stringify({ type: 'response.create' }))
     }
   } catch { return false }
+  return true
+}
+// Push one background notice into the live call at once (no live-updates queue).
+function _kanbanDeliver(dc, eng, speech, hint) {
+  if (!_liveTransport(dc, eng, '[Background notification, not from the user] ' + speech + '. Tell the user this in one or two short natural sentences, in English. ' + hint)) return false
   pushTranscript('sys', speech)
   return true
 }
 const KANBAN_READ_MS = 4000 // a chat notice waits at most this long for its card read before falling back
-function installKanbanAnnouncer(ctx, dc, eng, owner, spoken) {
+// updates: the call's live-updates queue (installLiveUpdates); without it a notice goes out at once.
+function installKanbanAnnouncer(ctx, dc, eng, owner, spoken, updates = null) {
   const on = eventTap(ctx)
   if (!on) return () => {}
   let stopped = false
   const off = on('status.update', ev => {
     try {
       const p = (ev && ev.payload) || ev || {}
+      // Heartbeat and loop updates are noise, whatever their text looks like.
+      if (['heartbeat', 'loop'].includes(String(p.kind || ev?.kind || ''))) return
       const text = String(p.text || ev?.text || '')
-      const speech = _kanbanSpeech(text)
-      if (!speech || !ownedByCall(ev, owner)) return
+      if (!_kanbanSpeech(text) || !ownedByCall(ev, owner)) return
       // Closed channel: nothing is recorded, so a later copy of this notice can still be spoken.
       if (!dc || dc.readyState !== 'open') return
       // The card is read on the backend the notice came from (its stamped connection and profile),
@@ -646,8 +680,9 @@ function installKanbanAnnouncer(ctx, dc, eng, owner, spoken) {
       const scope = ev?.connectionId ? { connectionId: String(ev.connectionId), profile: petProfileKey(ev.profile) } : _kanbanScope()
       _kanbanResolve(path => _kanbanApi(path, scope, KANBAN_READ_MS), scope, n.board, n.id, n).then(res => {
         if (stopped) return
+        const speech = _kanbanCardSpeech(text, res)
         _kanbanAnnounce(spoken, res, n.id, n.status, heardAt,
-          () => _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their approval or answer.'))
+          () => updates ? updates.add('kanban', speech) : _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their approval or answer.'))
       }).catch(() => {})
     } catch {}
   })
@@ -677,7 +712,7 @@ function _kanbanApi(path, scope, timeoutMs = 8000) {
 // One poll: list boards, then read them all at once; each board is diffed and spoken as soon as
 // it arrives, so a slow or failing board delays only itself. `seen` is keyed by scope + slug so
 // a backend switch mid-call baselines the other gateway's boards instead of diffing across them.
-async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken) {
+async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken, onFiled = null) {
   const r = await fetchApi('/boards')
   const slugs = [...new Set(((r && r.boards) || []).map(b => b && b.slug).filter(Boolean))]
   return Promise.allSettled(slugs.map(async slug => {
@@ -685,9 +720,10 @@ async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken) {
     const tasks = [].concat(...(((board && board.columns) || []).map(c => c.tasks || [])))
     const key = scopeKey + '\u0000' + slug
     const prev = seen.has(key) ? seen.get(key) : null
-    const { next, spoken } = _boardTransitions(prev, tasks)
+    const { next, spoken, filed } = _boardTransitions(prev, tasks)
     seen.set(key, next)
     for (const t of spoken) onSpoken(slug, t)
+    if (onFiled && filed.length) onFiled(slug, filed)
   }))
 }
 function _boardSpeech(board, t) {
@@ -701,20 +737,33 @@ function _boardSpeech(board, t) {
 function _boardTransitions(prev, tasks) {
   // prev: Map(id -> status) from the last read, or null for a board seen for the first time.
   // moved: every card whose status changed (spoken ones included, quiet ones too).
-  const next = new Map(), spoken = [], moved = []
+  // filed: cards that appeared since the last read (not the grunt's).
+  const next = new Map(), spoken = [], moved = [], filed = []
   for (const t of tasks || []) {
     if (!t || !t.id) continue
     next.set(t.id, t.status)
     if (!prev) continue
+    if (!prev.has(t.id) && !BOARD_WATCH_QUIET.has(String(t.assignee || ''))) filed.push(t)
     if (prev.get(t.id) === t.status) continue
     moved.push(t)
     if (BOARD_WATCH_QUIET.has(String(t.assignee || ''))) continue
     if (t.status === 'done' || t.status === 'blocked') spoken.push(t)
   }
-  return { next, spoken, moved }
+  return { next, spoken, moved, filed }
 }
-function installBoardWatcher(dc, eng, call, spoken) {
+// New cards on one board in one poll, as one line: at most three titles, then "and N more".
+function _boardFiledSpeech(board, tasks) {
+  const titles = tasks.map(t => String(t?.title || '').replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean)
+  if (!titles.length) return ''
+  const named = titles.slice(0, 3), more = titles.length - named.length
+  const list = more ? named.join(', ') + ' and ' + more + ' more' : named.length > 1 ? named.slice(0, -1).join(', ') + ' and ' + named.at(-1) : named[0]
+  return (titles.length === 1 ? 'New Kanban card' : titles.length + ' new Kanban cards') + ' on project ' + board + ': ' + list
+}
+// updates: the call's live-updates queue; it also hears new cards. Boards are read on the call
+// owner's backend (its chat's connection), not whichever backend the window shows now.
+function installBoardWatcher(dc, eng, call, spoken, updates = null) {
   const seen = new Map()
+  const scopeNow = () => call?.owner?.connection ? { connectionId: String(call.owner.connection), profile: petProfileKey(call.owner.profile) } : _kanbanScope()
   let stopped = false, timer = null
   const live = () => !stopped && !!dc && dc.readyState === 'open' && !(call && !call.active)
   // A done/blocked move: read the card for its event identity, then speak it unless the chat
@@ -727,14 +776,15 @@ function installBoardWatcher(dc, eng, call, spoken) {
     const heardAt = Date.now() / 1000
     _kanbanResolve(fetchApi, scope, slug, t.id, { status: t.status, event: '' }).then(res => {
       _kanbanAnnounce(spoken, res, t.id, t.status, heardAt,
-        () => live() && _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their answer.'))
+        () => live() && (updates ? updates.add('board', speech) : _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their answer.')))
     }).catch(() => {})
   }
   const tick = async () => {
     if (stopped || (call && !call.active)) return
     try {
-      const scope = _kanbanScope(), fetchApi = path => _kanbanApi(path, scope)
-      await _boardWatchPass(fetchApi, scope.connectionId + '\u0000' + scope.profile, seen, (slug, t) => speak(fetchApi, scope, slug, t))
+      const scope = scopeNow(), fetchApi = path => _kanbanApi(path, scope)
+      await _boardWatchPass(fetchApi, scope.connectionId + '\u0000' + scope.profile, seen, (slug, t) => speak(fetchApi, scope, slug, t),
+        updates ? (slug, tasks) => { if (live()) updates.add('filed', _boardFiledSpeech(slug, tasks)) } : null)
     } catch {}
     if (!stopped) timer = setTimeout(tick, BOARD_WATCH_MS)
   }
@@ -755,7 +805,7 @@ function ownedByCall(ev, owner) {
 // The voice model never sees delegate results on its own, so it guessed "still
 // waiting". On subagent.complete we append the result as context and ask it to
 // tell the user right away. Only the call owner's results; deduped per subagent id.
-function installSubagentAnnouncer(ctx, dc, eng, owner) {
+function installSubagentAnnouncer(ctx, dc, eng, owner, updates = null) {
   const on = eventTap(ctx)
   if (!on) return () => {}
   const seen = new Set()
@@ -765,11 +815,17 @@ function installSubagentAnnouncer(ctx, dc, eng, owner) {
       const p = (ev && ev.payload) || ev || {}
       const id = String(p.subagent_id || p.id || p.goal || '')
       if (!id || seen.has(id)) return
-      seen.add(id)
-      if (!dc || dc.readyState !== 'open') return
       const status = String(p.status || 'completed')
       const goal = String(p.goal || 'a background task').replace(/\s+/g, ' ').slice(0, 160)
       const result = String(p.summary || p.error || p.preview || '').replace(/\s+/g, ' ').trim().slice(0, 1200)
+      // Queued: held until the user and the bot are quiet. Marked seen only once it is queued or sent,
+      // so a copy heard while the channel was closed is not muted.
+      if (updates) {
+        if (updates.add('subagent', 'The background sub-agent for "' + goal + '" ' + (status === 'completed' ? 'finished' : status) + (result ? ': ' + result : '.'))) seen.add(id)
+        return
+      }
+      if (!dc || dc.readyState !== 'open') return
+      seen.add(id)
       pushTranscript('sys', `Sub-agent ${status}: ${goal}`)
       const say = '[Background notification, not from the user] The background sub-agent for "' + goal + '" has ' +
         (status === 'completed' ? 'finished' : status) + '. Result: ' + (result || '(no summary)') +
@@ -784,6 +840,124 @@ function installSubagentAnnouncer(ctx, dc, eng, owner) {
     } catch {}
   })
   return () => { try { off && off() } catch {} }
+}
+
+// ── Live updates: one queue per call for everything the linked chat does ─────────────────────
+// Agent turns in the call owner's chat (except a reply that goes back as delegateToChat's tool
+// output), its Kanban notices, the board watcher and sub-agent results all wait here, scrubbed for
+// speech, and go out as one background message when nobody is talking: never cutting in, at most one
+// delivery per LIVE_MIN_GAP_MS, nothing after hang-up. A Kanban item waits up to LIVE_MERGE_MS for the
+// wake turn core runs after a Kanban notice (and as long as an owner turn is running), so the user
+// hears the turn and the card lines as one update.
+const LIVE_QUIET_MS = 1500
+const LIVE_MERGE_MS = 10000
+const LIVE_MIN_GAP_MS = 20000
+const LIVE_EXPIRY_MS = 10 * 60_000
+const LIVE_ITEM_CHARS = 600
+const LIVE_DELIVERY_CHARS = 1200
+const LIVE_TICK_MS = 250
+const LIVE_TURN_IDLE_MS = 120000 // an owner turn silent this long no longer holds Kanban items
+const LIVE_CAPTION_MS = 3500     // an open caption this recent counts as speech (engines without speech flags)
+const LIVE_PROMPT_HEAD = '[Background update from the linked chat, not from the user] '
+const LIVE_PROMPT_TAIL = ' Tell the user in one or two short natural sentences, in English. Do not read identifiers, hashes, paths or lists aloud.'
+const _LIVE_KANBAN_KINDS = new Set(['kanban', 'board', 'filed'])
+const _liveClip = (text, max) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text
+// Text fit to be read aloud: markdown, code blocks, tables and list ledgers out (the list stays only
+// when there is no prose), then card ids, session ids, hex runs, paths and URLs; the first two
+// sentences of what is left.
+function _speakable(text) {
+  const prose = [], listed = []
+  for (const raw of String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n')) {
+    const line = raw.trim()
+    if (/^\|/.test(line) || (/^[\s|:-]+$/.test(line) && line.includes('-'))) continue
+    if (/^(?:[-*+•]|\d+[.)])\s+/.test(line)) { listed.push(line.replace(/^(?:[-*+•]|\d+[.)])\s+/, '')); continue }
+    prose.push(line)
+  }
+  let s = _plainForVoice(prose.join('\n').trim() || listed.join('. '))
+  s = s.replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ')
+    .replace(/(^|[\s("'`])(?:~|\.{1,2})?\/[^\s"'`)]*/g, '$1')
+    .replace(/\b[A-Za-z]:\\\S*/g, ' ')
+    .replace(/[\w.~-]+(?:\/[\w.~-]+)+\/?/g, ' ')
+    .replace(/\bt_[0-9a-z]+\b/gi, ' ')
+    .replace(/\b(?:local|sess|session|run|req)[-_][0-9a-z_-]{6,}/gi, ' ')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{8,}\b/gi, ' ')
+    .replace(/\b[0-9a-fA-F]{7,}\b/g, ' ')
+    .replace(/[`|]/g, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').replace(/([.,;:!?])(?:\s*[.,;:])+/g, '$1').trim()
+  // A sentence left with nothing but filler once its references are gone ("See and for details.") goes too.
+  const filler = /^(?:see|and|or|for|more|details?|the|at|in|on|of|to|also|refer|here|there|it|its|this|that|file|link|commit|session)$/i
+  const sentences = s.split(/(?<=[.!?])\s+(?=["'(A-Z0-9])/).filter(x => !x.split(/[^A-Za-z0-9]+/).filter(Boolean).every(w => filler.test(w)))
+  return sentences.slice(0, 2).join(' ').trim()
+}
+// Someone is talking or the bot is answering. spkUser / spkBot come from the engines that report
+// speech (OpenAI realtime, Grok, Gemini); Codex Live and Hermes Live only stream captions, so an open,
+// recent caption row counts as speech too.
+function _liveBusy() {
+  if (bus.spkUser || bus.spkBot) return true
+  const now = Date.now()
+  for (let i = transcript.length - 1; i >= Math.max(0, transcript.length - 4); i--) {
+    const it = transcript[i]
+    if (it && (it.role === 'user' || it.role === 'bot') && !it.done && now - (it.at || 0) < LIVE_CAPTION_MS) return true
+  }
+  return false
+}
+// Returns its release function; release.add(kind, text) queues an item ('agent', 'subagent', or the
+// Kanban kinds 'kanban', 'board', 'filed') and says whether it was queued.
+function installLiveUpdates(ctx, dc, eng, call, kanbanSpoken) {
+  const owner = call?.owner || null
+  const items = []
+  let stopped = false, timer = null, lastBusy = -Infinity, lastDelivery = -Infinity, turnAt = 0, wasBusy = false
+  const ended = () => stopped || !!(call && !call.active)
+  // Quiet is measured from the moment the last speech ended.
+  const watch = () => { const busy = _liveBusy(); if (busy || wasBusy) lastBusy = Date.now(); wasBusy = busy; return busy }
+  const add = (kind, text) => {
+    if (ended()) return false
+    const clean = _liveClip(_speakable(text), LIVE_ITEM_CHARS)
+    if (!clean) return false
+    items.push({ kind, text: clean, at: Date.now() })
+    if (!timer) timer = setInterval(tick, LIVE_TICK_MS)
+    return true
+  }
+  const tick = () => {
+    if (ended()) { release(); return }
+    const busy = watch(), now = Date.now()
+    for (let i = items.length - 1; i >= 0; i--) if (now - items[i].at > LIVE_EXPIRY_MS) items.splice(i, 1)
+    if (!items.length) { clearInterval(timer); timer = null; return }
+    if (busy || !dc || dc.readyState !== 'open' || now - lastBusy < LIVE_QUIET_MS || now - lastDelivery < LIVE_MIN_GAP_MS) return
+    const turnRunning = turnAt > 0 && now - turnAt < LIVE_TURN_IDLE_MS
+    const agent = items.some(it => it.kind === 'agent')  // the owner chat's turn: Kanban items join it
+    const batch = items.filter(it => !_LIVE_KANBAN_KINDS.has(it.kind) || (!turnRunning && (agent || now - it.at >= LIVE_MERGE_MS)))
+    if (!batch.length) return
+    const content = _liveClip(batch.map(it => it.text).join(' — '), LIVE_DELIVERY_CHARS)
+    if (!_liveTransport(dc, eng, LIVE_PROMPT_HEAD + content + LIVE_PROMPT_TAIL)) return
+    lastDelivery = now
+    for (const it of batch) items.splice(items.indexOf(it), 1)
+    pushTranscript('sys', content)
+  }
+  const offs = []
+  const on = eventTap(ctx)
+  if (on) {
+    const mine = ev => ownedByCall(ev, owner)
+    offs.push(on('message.start', ev => { if (mine(ev)) turnAt = Date.now() }))
+    offs.push(on('message.delta', ev => { if (mine(ev)) turnAt = Date.now() }))
+    offs.push(on('message.complete', ev => {
+      if (!mine(ev)) return
+      turnAt = 0
+      if (_delegateWaiting.get(String(ev?.session_id || ''))) return  // goes back as the voice tool's output
+      const p = ev?.payload || {}
+      const text = ev?.text ?? ev?.display ?? p.text ?? p.display ?? ''
+      if (String(text).trim()) add('agent', String(text))
+    }))
+  }
+  window.addEventListener('talk-desktop:state', watch)
+  const release = () => {
+    stopped = true; clearInterval(timer); timer = null; items.length = 0
+    for (const off of offs.splice(0)) { try { off && off() } catch {} }
+    window.removeEventListener('talk-desktop:state', watch)
+  }
+  release.add = add
+  return release
 }
 
 // ── Animation loop: budgeted (SDK) with rAF fallback ───────────────────────
@@ -970,10 +1144,12 @@ async function openLive(ctx, { profile, voice, micId, outId, engine, log }, call
 
   // Kanban notices (blocked / completed / crashed …) arrive as status.update events on
   // the chat session, outside any voice-initiated turn. Read them aloud while live.
-  const kanbanSpoken = new Map() // spoken Kanban events (by card event identity), shared by both announcers
-  hold(installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken))
-  hold(installBoardWatcher(dc, eng, call, kanbanSpoken))
-  hold(installSubagentAnnouncer(ctx, dc, eng, call.owner))
+  // Live updates: every source below queues into this call's one update queue (turn-taking, merge, scrub).
+  const kanbanSpoken = new Map() // spoken Kanban events (card event identity), shared by all sources
+  const queue = installLiveUpdates(ctx, dc, eng, call, kanbanSpoken); hold(queue)
+  hold(installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken, queue))
+  hold(installBoardWatcher(dc, eng, call, kanbanSpoken, queue))
+  hold(installSubagentAnnouncer(ctx, dc, eng, call.owner, queue))
 
   let audioEl = null
   hold(() => audioEl && audioEl.pause())
@@ -1541,10 +1717,12 @@ async function openSocketLive(ctx, { profile, voice, micId, outId, engine, log }
   playChime('connect')
   log('live')
 
-  const kanbanSpoken = new Map() // spoken Kanban events (by card event identity), shared by both announcers
-  hold(installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken))
-  hold(installBoardWatcher(channel, eng, call, kanbanSpoken))
-  hold(installSubagentAnnouncer(ctx, channel, eng, call.owner))
+  // Live updates: every source below queues into this call's one update queue (turn-taking, merge, scrub).
+  const kanbanSpoken = new Map() // spoken Kanban events (card event identity), shared by all sources
+  const queue = installLiveUpdates(ctx, channel, eng, call, kanbanSpoken); hold(queue)
+  hold(installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken, queue))
+  hold(installBoardWatcher(channel, eng, call, kanbanSpoken, queue))
+  hold(installSubagentAnnouncer(ctx, channel, eng, call.owner, queue))
   hold(() => {
     const durMs = connectedAt ? Date.now() - connectedAt : 0
     if (durMs > 4000) ctx.rest('/voice/usage/report', { method: 'POST', body: { durationMs: Math.round(durMs), audioMs: Math.round(liveAudioMs || 0) }, timeoutMs: 8000 }).catch(() => {})
@@ -1808,7 +1986,9 @@ async function _pvGenerate(ctx, { engine, voice, profile, micId, outId }) {
   return url
 }
 
-// ── Settings form (shared by Popover / widget / pane) ─────────────────────
+// ── Settings form: the lower part of the 🐾 Pets & voice panel ─────────────
+// Chat handoff toggles (end of the Voice section), then Audio, then Account. Rendered only while the
+// panel is open, so device, session and usage reads happen then and stop when it closes.
 
 function ConfigForm({ ctx, dense = false }) {
   const [micId, setMicId] = useState(() => ctx.storage.get(KEY_MIC) || '')
@@ -1820,12 +2000,8 @@ function ConfigForm({ ctx, dense = false }) {
   const micTestRef = useRef(null)
   const micTestSerial = useRef(0)
   const [devs, setDevs] = useState({ mics: [], outs: [] })
-  const [info, setInfo] = useState(null)
 
   useEffect(() => {
-    ctx.rest('/status', { timeoutMs: 20000 })
-      .then(r => setInfo(r))
-      .catch(e => setInfo({ error: String(e?.message || e).slice(0, 100) }))
     navigator.mediaDevices?.enumerateDevices?.()
       .then(list => setDevs({ mics: list.filter(d => d.kind === 'audioinput'), outs: list.filter(d => d.kind === 'audiooutput') }))
       .catch(() => {})
@@ -1897,18 +2073,10 @@ function ConfigForm({ ctx, dense = false }) {
     }
   }
 
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', width: '100%' }, children: [
-    jsxs('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }, children: [
-      jsx('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--foreground, #18181b)' }, children: 'Live Voice' }),
-      info && jsx('div', {
-        style: { fontSize: 10.5, fontWeight: 600, color: info.error ? '#dc2626' : '#3b82f6' },
-        children: info.error ? 'no host' : 'connected'
-      })
-    ] }),
-    // The call speaks as the pet's linked chat; the pet's chat button links the chat in front of you.
-    jsx('div', { style: { fontSize: 11.5, lineHeight: 1.3, marginBottom: 10 }, children: "Voice talks to the pet's linked chat. Press the pet's chat button to link the chat you're in." }),
-    // The engine and voice live in the status-bar panel now (same keys); each setting has one place.
-    jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary, #a1a1aa)', marginBottom: 10 }, children: 'Voice engine and voice moved to the \u{1F43E} button in the status bar.' }),
+  const divider = jsx('div', { style: { borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', margin: '10px 0 8px' } })
+  const heading = text => jsx('div', { style: { fontSize: 11.5, fontWeight: 600, marginBottom: 6 }, children: text })
+
+  return jsxs('div', { 'data-talk-config': '', style: { display: 'flex', flexDirection: 'column', width: '100%' }, children: [
     jsxs('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 10 }, children: [
       jsx(Switch, { checked: chatWork, onCheckedChange: v => setChatWork(!!v) }),
       jsxs('div', { style: { fontSize: 11.5, lineHeight: 1.3 }, children: [
@@ -1923,8 +2091,8 @@ function ConfigForm({ ctx, dense = false }) {
         jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary, #a1a1aa)' }, children: 'Ask for spoken approval before handing over a task. Applies to new calls.' }),
       ] })
     ] }),
-    jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary, #a1a1aa)', marginBottom: 10 }, children: 'Pet settings moved to the \u{1F43E} button in the status bar.' }),
-    jsx('div', { style: { ...label, marginTop: 6, marginBottom: 6, borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', paddingTop: 8 }, children: 'Audio' }),
+    divider,
+    heading('Audio'),
     jsxs('div', { style: field, children: [
       jsx('div', { style: label, children: 'Microphone' }),
       jsxs(Select, { value: micId || SENTINEL_DEFAULT, onValueChange: pick(micId, setMicId), children: [
@@ -1959,7 +2127,9 @@ function ConfigForm({ ctx, dense = false }) {
       ] })
     ] }),
     devs.mics.length === 0 && jsx('div', { style: { fontSize: 10.5, color: 'var(--ui-text-tertiary, #a1a1aa)', lineHeight: 1.4 }, children: 'Devices appear after granting the microphone the first time.' }),
-    jsx('div', { style: { borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', marginTop: 6, paddingTop: 8 }, children: jsx(CodexSection, { ctx }) })
+    divider,
+    heading('Account'),
+    jsx(CodexSection, { ctx })
   ] })
 }
 
@@ -2205,17 +2375,6 @@ function MicOffIcon({ size = 15, color = 'currentColor' }) {
   })
 }
 
-function GearIcon({ size = 12, color = 'currentColor' }) {
-  return jsx('svg', {
-    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-    stroke: color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-    children: [
-      jsx('circle', { cx: 12, cy: 12, r: 3 }),
-      jsx('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' })
-    ]
-  })
-}
-
 // ── Composer button ──────────────────────────────────────────────────────
 
 function TrIcon({ size = 13, color = 'currentColor' }) {
@@ -2227,18 +2386,28 @@ function TrIcon({ size = 13, color = 'currentColor' }) {
 }
 
 // Transcript panel: popover anchored to the button (transient, closes itself).
-function LivePanel() {
+function LivePanel({ onClose } = {}) {
   const s = useLiveState()
+  const pop = usePetCompanion()
   const stop = () => { void liveController?.action({ action: 'stop' }) }
-  const dot = s.err ? '#dc2626' : (s.stage === 'connected' ? '#22c55e' : '#f59e0b')
-  const status = s.err ? 'error' : (s.spkBot ? 'speaking' : (s.spkUser ? 'listening' : (s.stage === 'connected' ? 'live' : s.stage)))
+  const { dot, status, color } = petTranscriptHeader(s)
+  // Same rule as the pet's pop-out button: hidden where no desktop pop-out exists.
+  const canPop = !(pop.desktopWindows === false && pop.hostWindows !== true)
+  const popTitle = pop.transcriptOut === true ? 'Dock transcript' : 'Pop out transcript'
   return jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
     jsxs('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px 6px' }, children: [
       jsxs('div', { style: { display: 'flex', alignItems: 'center', minWidth: 0 }, children: [
         jsx('span', { style: { width: 7, height: 7, borderRadius: '50%', flexShrink: 0, marginRight: 7, background: dot } }),
         jsx('div', { style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: botSpeaker() })
       ] }),
-      jsx('div', { style: { fontSize: 10.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', flexShrink: 0, color: s.err ? '#dc2626' : (s.spkBot ? '#7c3aed' : '#3b82f6') }, children: status })
+      jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }, children: [
+        jsx('div', { style: { fontSize: 10.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', flexShrink: 0, color }, children: status }),
+        canPop && jsx('button', { type: 'button', 'data-talk-transcript-popout': '', title: popTitle, 'aria-label': popTitle, 'aria-pressed': pop.transcriptOut === true,
+          disabled: pop.busy === true,
+          onClick: () => { if (pop.transcriptOut === true) void petCompanion.dockTranscript?.(); else { void petCompanion.popTranscript?.(); onClose?.() } },
+          style: { width: 22, height: 22, padding: 3, border: 'none', borderRadius: '50%', background: 'transparent', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: pop.transcriptOut === true ? 'var(--ui-accent, #3b82f6)' : 'var(--ui-text-tertiary, #71717a)' },
+          children: jsx('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': 'true', children: jsx('path', { d: 'M14 3h7v7M21 3l-9 9M10 5H4v15h15v-6' }) }) })
+      ] })
     ] }),
     jsx(TranscriptView, { max: 240 }),
     jsx('div', { style: { padding: '6px 14px 12px' }, children: jsx(Button, {
@@ -2250,46 +2419,89 @@ function LivePanel() {
   ] })
 }
 
+// Re-render on pop-out state changes (busy, open, transcriptOut, host capability).
+function usePetCompanion() {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const h = () => setTick(n => n + 1)
+    window.addEventListener('talk-desktop:companion', h)
+    return () => window.removeEventListener('talk-desktop:companion', h)
+  }, [])
+  return petCompanion
+}
+
+// One start/stop path for every call button (the composer toggle and the Pets & voice panel).
+async function toggleLiveCall(setBusy) {
+  setBusy(true)
+  try { await liveController?.action({ action: bus.live || liveController?.snapshot().lifecycle === 'connecting' ? 'stop' : 'start' }) }
+  catch { /* The persistent controller publishes the recoverable error. */ }
+  finally { setBusy(false) }
+}
+function liveConnecting(s, busy) { return busy || (s.live && s.stage !== 'connected' && s.stage !== 'error' && s.stage !== 'failed') }
+
+// Top of the panel's Voice section: heading with the host status, the call button, the linked-chat note.
+// Rendered inside the open panel only, so /status is read while it is open and never in the background.
+function VoiceCallControls({ ctx }) {
+  const s = useLiveState()
+  const [busy, setBusy] = useState(false)
+  const [info, setInfo] = useState(null)
+  useEffect(() => {
+    let alive = true
+    Promise.resolve().then(() => ctx.rest('/status', { timeoutMs: 20000 }))
+      .then(r => { if (alive) setInfo(r) })
+      .catch(e => { if (alive) setInfo({ error: String(e?.message || e).slice(0, 100) }) })
+    return () => { alive = false }
+  }, [])
+  const connecting = liveConnecting(s, busy)
+  // Both call paths publish { live: true, stage: 'offering' } while negotiating: that is Connecting…, not Hang up.
+  const negotiating = liveConnecting(s, false)
+  const label = negotiating ? 'Connecting…' : (s.live ? 'Hang up' : (busy ? 'Connecting…' : 'Start Live Voice'))
+  return jsxs('div', { 'data-talk-voice-call': '', style: { display: 'flex', flexDirection: 'column' }, children: [
+    jsxs('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }, children: [
+      jsx('div', { style: { fontSize: 11.5, fontWeight: 600 }, children: 'Voice' }),
+      info && jsx('div', { 'data-talk-voice-host': '', style: { fontSize: 10.5, fontWeight: 600, color: info.error ? '#dc2626' : '#3b82f6' }, children: info.error ? 'no host' : 'connected' })
+    ] }),
+    jsx(Button, { disabled: connecting, onClick: () => toggleLiveCall(setBusy), style: { width: '100%', marginBottom: 8 }, children: label }),
+    // The call speaks as the pet's linked chat; the pet's chat button opens it, Link this chat switches it.
+    jsx('div', { style: { fontSize: 11.5, lineHeight: 1.3, marginBottom: 6 }, children: "Voice talks to the pet's linked chat. The pet's chat button opens it; use Link this chat to switch." }),
+    jsx(LinkedChatRow, {})
+  ] })
+}
+
+// Linked chat + explicit relink (the controller's in-app-only linkChat action).
+function LinkedChatRow() {
+  const read = () => liveController?.linkInfo?.() || { linked: null, blocked: 'Voice unavailable' }
+  const [info, setInfo] = useState(read)
+  useEffect(() => {
+    const refresh = () => setInfo(read())
+    const events = ['talk-desktop:pet-chat', 'talk-desktop:state']
+    events.forEach(name => window.addEventListener(name, refresh))
+    const offFocus = [host.state.focusedSessionId, host.state.focusedStoredSessionId, host.state.busyBySession].map(atom => atom?.listen?.(refresh))
+    refresh()
+    return () => { events.forEach(name => window.removeEventListener(name, refresh)); offFocus.forEach(off => off?.()) }
+  }, [])
+  const text = info.linked ? 'Linked chat: ' + info.linked.storedId + ' · ' + info.linked.profile : 'No linked chat'
+  return jsxs('div', { 'data-talk-linked-chat': '', style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }, children: [
+    jsx('div', { title: text, style: { flex: 1, minWidth: 0, fontSize: 11, opacity: 0.8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: text }),
+    jsx(Button, { 'data-talk-link-chat': '', size: 'sm', variant: 'outline', disabled: !!info.blocked, title: info.blocked || 'Link the chat in front of you to the pet and to voice',
+      onClick: () => { void liveController?.action({ action: 'linkChat' }).catch(error => host.notify?.({ kind: 'error', message: String(error?.message || 'Could not link this chat').slice(0, 120) })) },
+      children: 'Link this chat' })
+  ] })
+}
+
 function ComposerLiveButton({ ctx }) {
   const s = useLiveState()
   const [busy, setBusy] = useState(false)
-  const [cfg, setCfg] = useState(false)
-  useEffect(() => {
-    const open = () => setCfg(true)
-    window.addEventListener('talk-desktop:open-controls', open)
-    return () => window.removeEventListener('talk-desktop:open-controls', open)
-  }, [])
   const [micHover, setMicHover] = useState(false)
   const [muteHover, setMuteHover] = useState(false)
-  const [gearHover, setGearHover] = useState(false)
   const [trHover, setTrHover] = useState(false)
   const [showTr, setShowTr] = useState(false)
-  const btnRef = useRef(null)
 
-  // Right-click bonus: if the app does not intercept it above, open settings.
-  useEffect(() => {
-    const h = e => {
-      const el = btnRef.current
-      if (!el) return
-      const wrap = el.parentElement
-      if (!wrap || !wrap.contains(e.target)) return
-      e.preventDefault(); e.stopPropagation()
-      setCfg(x => !x)
-    }
-    document.addEventListener('contextmenu', h, true)
-    return () => document.removeEventListener('contextmenu', h, true)
-  }, [])
-
-  const toggle = async () => {
-    setBusy(true)
-    try { await liveController?.action({ action: bus.live || liveController?.snapshot().lifecycle === 'connecting' ? 'stop' : 'start' }) }
-    catch { /* The persistent controller publishes the recoverable error. */ }
-    finally { setBusy(false) }
-  }
+  const toggle = () => toggleLiveCall(setBusy)
 
   const live = s.live && s.stage === 'connected'
   useEffect(() => { if (!s.live && !transcript.length && showTr) setShowTr(false) }, [s.live, s.transcriptRev, showTr])
-  const connecting = busy || (s.live && s.stage !== 'connected' && s.stage !== 'error' && s.stage !== 'failed')
+  const connecting = liveConnecting(s, busy)
   const cs = 'var(--composer-control-size, 30px)'
 
   return jsxs('span', {
@@ -2297,7 +2509,6 @@ function ComposerLiveButton({ ctx }) {
     style: { display: 'inline-flex', alignItems: 'center', gap: 3 },
     children: [
       jsx('button', {
-        ref: btnRef,
         type: 'button',
         'data-context-menu-skip': 'true',
         title: live ? 'Hang up Live Voice' : 'Live Voice — click to talk',
@@ -2377,45 +2588,7 @@ function ComposerLiveButton({ ctx }) {
             }) }),
             jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 320 },
               onFocusOutside: e => { try { e.preventDefault() } catch {} },
-              children: jsx(LivePanel, {}) })
-          ]
-        })
-      }),
-      jsx('span', {
-        'data-context-menu-skip': 'true',
-        style: { display: 'inline-flex', alignItems: 'center' },
-        children: jsx(Popover, {
-          open: cfg,
-          onOpenChange: setCfg,
-          children: [
-            jsx(PopoverTrigger, { asChild: true, children: jsx('button', {
-              type: 'button',
-              'data-context-menu-skip': 'true',
-              title: 'Live Voice: microphone, output, chat handoff',
-              'data-talk-live-gear': '',
-              onMouseEnter: () => setGearHover(true),
-              onMouseLeave: () => setGearHover(false),
-              style: {
-                width: 22, height: 22, borderRadius: '50%', padding: 0, border: 'none', cursor: 'pointer',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                background: (gearHover || cfg) ? 'var(--chrome-action-hover, rgba(0,0,0,0.08))' : 'transparent',
-                color: (gearHover || cfg) ? '#3b82f6' : 'var(--ui-text-tertiary, #71717a)',
-                opacity: (gearHover || cfg) ? 1 : 0.6,
-                transform: gearHover ? 'scale(1.12)' : 'scale(1)',
-                transition: 'opacity 140ms, background 140ms, color 140ms, transform 140ms'
-              },
-              children: jsx(GearIcon, { size: 12 })
-            }) }),
-            jsx(PopoverContent, {
-              side: 'top', align: 'end', sideOffset: 8,
-              style: { width: 300 },
-              onFocusOutside: e => { try { e.preventDefault() } catch {} },
-              children: jsxs('div', { children: [
-                jsx(Button, { disabled: connecting, onClick: toggle, style: { width: '100%', marginBottom: 8 }, children: s.live ? 'Hang up' : (connecting ? 'Connecting…' : 'Start Live Voice') }, 'call'),
-                live && jsx(Button, { onClick: () => { try { window.__talkLiveHandle?.toggleMute() } catch {} }, style: { width: '100%', marginBottom: 8 }, children: s.muted ? 'Unmute microphone' : 'Mute microphone' }, 'mute'),
-                jsx(ConfigForm, { ctx }, 'config')
-              ] })
-            })
+              children: jsx(LivePanel, { onClose: () => setShowTr(false) }) })
           ]
         })
       }),
@@ -2427,28 +2600,53 @@ function ComposerLiveButton({ ctx }) {
 // ── Live transcript (Codex Live style) ────────────────────────────────────
 
 function renderBubble(m, key) {
-  if (m.role === 'sys') return jsx('div', { style: { textAlign: 'center', fontSize: 10.5, color: '#8e8e93', lineHeight: 1.4, padding: '0 8px' }, children: m.text }, 'tr-' + key)
-  if (m.role === 'tool') return jsx('div', { style: { display: 'flex', justifyContent: 'center' }, children: jsxs('span', {
-    style: { display: 'inline-flex', alignItems: 'flex-start', gap: 5, fontSize: 10, color: '#b0b0b6', background: 'rgba(127,127,127,0.14)', border: '1px solid rgba(127,127,127,0.18)', borderRadius: 10, padding: '3px 9px', maxWidth: '92%', lineHeight: 1.45, textAlign: 'left' }, children: [
-      jsx('span', { style: { flexShrink: 0, opacity: 0.9 }, children: '⚙︎' }),
-      jsx('span', { style: { wordBreak: 'break-word' }, children: m.text })
+  const b = petBubbleParts(m, botSpeaker())
+  if (b.kind === 'sys') return jsx('div', { style: b.style, children: b.text }, 'tr-' + key)
+  if (b.kind === 'tool') return jsx('div', { style: b.style, children: jsxs('span', { style: b.pill, children: [
+      jsx('span', { style: b.iconStyle, children: b.icon }),
+      jsx('span', { style: b.textStyle, children: b.text })
     ] }) }, 'tr-' + key)
-  const isUser = m.role === 'user'
-  return jsxs('div', {
-    style: { display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start' },
-    children: [
-      jsx('div', { style: { fontSize: 10, fontWeight: 600, color: '#8e8e93', margin: isUser ? '0 7px 1px 0' : '0 0 1px 7px' }, children: isUser ? 'You' : botSpeaker() }),
-      jsx('div', {
-        style: {
-          maxWidth: '84%', padding: '6px 11px', borderRadius: 15, fontSize: 12, lineHeight: 1.35,
-          background: isUser ? '#0a84ff' : '#2c2c2e', color: '#ffffff',
-          borderBottomRightRadius: isUser ? 5 : 15, borderBottomLeftRadius: isUser ? 15 : 5,
-          opacity: m.done === false ? 0.72 : 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word'
-        },
-        children: m.text
-      })
-    ]
-  }, 'tr-' + key)
+  return jsxs('div', { style: b.style, children: [
+    jsx('div', { style: b.labelStyle, children: b.label }),
+    jsx('div', { style: b.bubble, children: b.text })
+  ] }, 'tr-' + key)
+}
+
+// ── Pop-out transcript (the native helper's transcript window) ───────────
+// Session-only: petCompanion.transcriptOut. While it is true the pulsed state carries `transcript`.
+const PET_TRANSCRIPT_BYTES = 8000, PET_TRANSCRIPT_ITEMS = 40, PET_TRANSCRIPT_TEXT = 600
+function petUtf8Length(text) {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++ }
+    else n += 3
+  }
+  return n
+}
+// The last 40 items, each text ≤ 600 chars, oldest trimmed until the JSON is ≤ 8000 bytes (the
+// broker's MAX_BODY is 16384 for the whole pulse).
+function petTranscriptPayload() {
+  const items = transcript.slice(-PET_TRANSCRIPT_ITEMS).map(m => ({
+    role: ['user', 'bot', 'tool', 'sys'].includes(m.role) ? m.role : 'sys',
+    text: String(m.text == null ? '' : m.text).slice(0, PET_TRANSCRIPT_TEXT), done: m.done !== false }))
+  const out = { rev: Math.max(0, Math.floor(Number(bus.transcriptRev) || 0)), speaker: String(botSpeaker()).slice(0, 60), items }
+  while (out.items.length && petUtf8Length(JSON.stringify(out)) > PET_TRANSCRIPT_BYTES) out.items.shift()
+  return out
+}
+// The pulsed transcript keys: omitted (= false) unless the window is out, so an older broker only
+// rejects them while a transcript is popped out.
+function petTranscriptState() {
+  return petCompanion.transcriptOut === true ? { transcriptOut: true, transcript: petTranscriptPayload() } : {}
+}
+// Owner side of the window's commands (both transports). transcriptIn closes it; dock: true also opens
+// the in-app transcript (the helper has already revealed the Hermes window).
+function petTranscriptCommand(command) {
+  petCompanion.transcriptOut = command.action === 'transcriptOut'
+  window.dispatchEvent(new CustomEvent('talk-desktop:companion'))
+  if (command.action === 'transcriptIn' && command.dock === true) void openCompanionTranscript().catch(() => {})
 }
 
 function useTranscriptRev() {
@@ -2888,7 +3086,7 @@ function PetLiveBadge() {
     const alphaTimer = setInterval(() => { if (!document.hidden && badge.isConnected) layout() }, 320)
     const controls = [badge, companions[0].button, chat, companions[1].button], pending = new Set()
     sync = () => {
-      const snapshot = { ...liveController.snapshot(), owner: petChat }
+      const snapshot = { ...liveController.snapshot(), owner: liveController.linkInfo().linked }
       badge.dataset.voiceError = bus.err || ''
       petButtons(snapshot).forEach((control, i) => petPaintButton(controls[i], control, snapshot, pending.has(control.action)))
       layout()
@@ -3062,11 +3260,16 @@ function petPaintButton(button, control, state, pending = false) {
     button.dataset.voiceState = live ? (state.muted ? 'muted' : 'live') : connecting ? 'connecting' : 'disconnected'
     button.title = 'Live Voice — ' + button.dataset.voiceState + (button.dataset.voiceError ? ' (' + button.dataset.voiceError + ')' : '') + (control.action === 'stop' ? ' — click to hang up' : control.disabled ? ' — select an available chat' : ' — click to talk')
   }
-  if (control.action === 'chat') button.title = state?.owner ? state.owner.storedId + ' · ' + state.owner.profile + ' — ' + (state.status || 'Idle') : state?.capabilities?.includes('chat') ? 'Open selected chat' : 'No associated chat yet'
+  if (control.action === 'chat') button.title = petChatTitle(state)
   if (button.dataset.actionError) button.title += ' — ' + button.dataset.actionError
   button.setAttribute('aria-label', button.title); button.setAttribute('aria-busy', String(pending || connecting))
   if (control.action === 'bots') button.setAttribute('aria-pressed', String(!!state?.botsEnabled))
   if (control.feedback === 'mute') button.setAttribute('aria-pressed', String(!!state?.muted))
+}
+// The chat button opens the linked chat (state.owner is sent only while one is linked); with nothing
+// linked, its first use links the chat in front of the user.
+function petChatTitle(state) {
+  return state?.owner ? 'Open linked chat: ' + state.owner.storedId + ' · ' + state.owner.profile : state?.capabilities?.includes('chat') ? 'Link and open the selected chat' : 'No associated chat yet'
 }
 const petReplyHint = 'Reply to Hermes…'
 // One wording for both pets when Hermes is blocked on the user (approval / clarify / sudo).
@@ -3340,6 +3543,28 @@ function petElapsed(since) {
   const s = Math.max(0, Math.floor(Date.now()/1000 - since))
   return s < 60 ? s + 's' : s < 3600 ? Math.floor(s/60) + 'm' : Math.floor(s/3600) + 'h ' + Math.floor(s%3600/60) + 'm'
 }
+// Live transcript, shared by the in-app LivePanel/TranscriptView and the pop-out transcript window
+// (companion/transcriptview.js). s: { err, stage, spkBot, spkUser }.
+function petTranscriptHeader(s) {
+  return { dot: s.err ? '#dc2626' : (s.stage === 'connected' ? '#22c55e' : '#f59e0b'),
+    status: s.err ? 'error' : (s.spkBot ? 'speaking' : (s.spkUser ? 'listening' : (s.stage === 'connected' ? 'live' : s.stage))),
+    color: s.err ? '#dc2626' : (s.spkBot ? '#7c3aed' : '#3b82f6') }
+}
+// One transcript bubble as plain parts and styles (string values, so React and plain DOM both take them).
+function petBubbleParts(m, speaker) {
+  if (m.role === 'sys') return { kind: 'sys', text: m.text, style: { textAlign: 'center', fontSize: '10.5px', color: '#8e8e93', lineHeight: '1.4', padding: '0 8px' } }
+  if (m.role === 'tool') return { kind: 'tool', text: m.text, icon: '⚙︎', style: { display: 'flex', justifyContent: 'center' },
+    pill: { display: 'inline-flex', alignItems: 'flex-start', gap: '5px', fontSize: '10px', color: '#b0b0b6', background: 'rgba(127,127,127,0.14)', border: '1px solid rgba(127,127,127,0.18)', borderRadius: '10px', padding: '3px 9px', maxWidth: '92%', lineHeight: '1.45', textAlign: 'left' },
+    iconStyle: { flexShrink: '0', opacity: '0.9' }, textStyle: { wordBreak: 'break-word' } }
+  const isUser = m.role === 'user'
+  return { kind: 'chat', text: m.text, label: isUser ? 'You' : speaker,
+    style: { display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start' },
+    labelStyle: { fontSize: '10px', fontWeight: '600', color: '#8e8e93', margin: isUser ? '0 7px 1px 0' : '0 0 1px 7px' },
+    bubble: { maxWidth: '84%', padding: '6px 11px', borderRadius: '15px', fontSize: '12px', lineHeight: '1.35',
+      background: isUser ? '#0a84ff' : '#2c2c2e', color: '#ffffff',
+      borderBottomRightRadius: isUser ? '5px' : '15px', borderBottomLeftRadius: isUser ? '15px' : '5px',
+      opacity: m.done === false ? '0.72' : '1', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }
+}
 // COMPANION_SHARED_END
 function companionDescriptor(active) { return petDescriptor(active, bus.muted) }
 
@@ -3351,7 +3576,7 @@ function voiceErrorMessage(error) {
   if (/^MIC:/.test(text)) return "Can't open the microphone — check permission or pick another mic"
   if (/^CALL_DROPPED$/.test(text)) return 'Call dropped — check the connection and call again'
   if (/^NO_CHAT$/.test(text)) return 'Open a chat first — voice talks to a chat'
-  if (/^OTHER_CHAT$/.test(text)) return "Voice is linked to another chat — press the pet's chat button to link this one"
+  if (/^OTHER_CHAT$/.test(text)) return "Voice is linked to another chat — use Link this chat in 🐾 Pets & voice to switch"
   if (/codex was not found/i.test(text)) return 'Codex CLI not found — install it or switch the voice engine'
   if (/LIVE_QUOTA_REACHED|usage limit|insufficient_quota/i.test(text)) return 'Voice limit reached — wait for the reset or switch the voice engine'
   // Hermes Live (/hermeslive/session) answers with a code, never the vendor body.
@@ -3390,6 +3615,16 @@ function createLiveController(ctx) {
     const focused = focusedTarget()
     return valid(focused) && foreground(focused)
   }
+  // First use: nothing linked yet and a valid chat is in front of the user.
+  const firstLink = () => { const focused = focusedTarget(); return !valid(petChat) && valid(focused) && foreground(focused) }
+  // Why Link this chat is unavailable right now ('' = it can link the focused chat).
+  const linkBlocked = () => {
+    const focused = focusedTarget()
+    if (valid(petChat) && focused.runtimeId === petChat.runtimeId) return 'This chat is already linked'
+    if (!canRetarget()) return valid(focused) && foreground(focused) ? 'A call or reply is in flight' : 'Open a chat first'
+    return ''
+  }
+  const linkInfo = () => ({ linked: valid(petChat) ? { storedId: petChat.storedId, profile: petChat.profile } : null, blocked: linkBlocked() })
   // Stop also cancels a call that is still connecting: its token releases what it holds now.
   const stop = () => {
     const ending = call, live = handle
@@ -3461,10 +3696,18 @@ function createLiveController(ctx) {
       start,
       stop,
       setMuted: () => { if (!handle || typeof command.muted !== 'boolean') throw new Error('Voice unavailable'); handle.setMuted(command.muted) },
+      // Opens the pet's linked chat and never relinks it. Only the first use, with nothing linked
+      // yet, links the chat in front of the user. Switching is the panel's explicit Link this chat.
       chat: () => {
-        if (canRetarget() && focusedTarget().runtimeId !== petChat?.runtimeId) associatePetChat(focusedTarget().runtimeId, '')
+        if (!valid(petChat) && firstLink()) associatePetChat(focusedTarget().runtimeId, '')
         if (!valid(petChat)) throw new Error('Chat unavailable')
         const owner = { ...petChat }; return host.openSession(owner.storedId, petSessionOptions(owner))
+      },
+      // In-app panel only (never a pop-out capability): link the focused chat instead.
+      linkChat: () => {
+        const why = linkBlocked()
+        if (why) throw new Error(why)
+        associatePetChat(focusedTarget().runtimeId, '')
       },
       bots: async () => { botTracker?.setEnabled(!botTracker.enabled()); await petCompanion.syncBots?.() },
       hidePet: () => petCompanion.hide?.(),
@@ -3485,7 +3728,7 @@ function createLiveController(ctx) {
     // Omitted (not null) when nothing waits, so an older broker only rejects it while a wait is open.
     ...(attentionSummary(petOwnsAttention) ? { attention: attentionSummary(petOwnsAttention) } : {}),
     bands: (bus.spkBot ? bus.remBands : bus.bands).slice(0, 6),
-    capabilities: [ ...(valid(startTarget()) && foreground(startTarget()) && !inflight && !handle ? ['start'] : []), ...(starting() || handle ? ['stop'] : []), ...(bus.live ? ['setMuted'] : []), ...(valid(petChat) || canRetarget() ? ['chat'] : []), 'bots', ...(replyTarget() ? ['reply'] : []) ]
+    capabilities: [ ...(valid(startTarget()) && foreground(startTarget()) && !inflight && !handle ? ['start'] : []), ...(starting() || handle ? ['stop'] : []), ...(bus.live ? ['setMuted'] : []), ...(valid(petChat) || firstLink() ? ['chat'] : []), 'bots', ...(replyTarget() ? ['reply'] : []) ]
   })
   const subscribers = new Set()
   let publishTimer = null
@@ -3497,7 +3740,7 @@ function createLiveController(ctx) {
   const offConnection = host.state.connectionId?.listen?.(changedRoute)
   const offBackendProfile = host.state.profile?.listen?.(changedRoute)
   const offFocus = [host.state.focusedSessionId, host.state.focusedStoredSessionId, host.state.focusedSessionOwner].map(atom => atom?.listen?.(notify))
-  const controller = { registered: false, action, snapshot, startTarget, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn) }, owner: () => voiceOwner, dispose: () => {
+  const controller = { registered: false, action, snapshot, startTarget, linkInfo, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn) }, owner: () => voiceOwner, dispose: () => {
     disposed = true; stop(); offProfile?.(); offConnection?.(); offBackendProfile?.(); subscribers.clear(); clearTimeout(publishTimer)
     offFocus.forEach(off => off?.())
     window.removeEventListener('talk-desktop:state', publish); window.removeEventListener('talk-desktop:pet-chat', publish)
@@ -3521,17 +3764,24 @@ function installCompanionTransport(ctx, controller) {
     const state = controller.snapshot()
     const target = controller.owner() || petChat || controller.startTarget()
     const exact = target?.connection === route.connection && target?.profile === route.profile
+    // The window's chat tooltip names the owner, so it goes out only for a linked chat (or the call's).
+    const linked = controller.owner() || (controller.linkInfo?.().linked ? petChat : null)
     const theme = {}
     const css = window.getComputedStyle(document.documentElement)
     for (const [key, token] of [['surface','--popover-surface'],['ink','--foreground'],['border','--ui-stroke-secondary'],['accent','--ui-accent']]) {
       const color = css.getPropertyValue(token).trim()
       if (/^(#[a-fA-F0-9]{3,8}|rgba?\([0-9.,% ]+\))$/.test(color)) theme[key] = color
     }
-    return { ...state, petVisible, bands: state.bands.map(n => Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : 0), theme,
-      capabilities: [...(exact ? state.capabilities : state.capabilities.filter(a => ['stop','setMuted','bots'].includes(a))), 'hidePet'],
-      ...(exact ? { owner: {runtimeId:target.runtimeId,storedId:target.storedId,profile:target.profile,connection:target.connection} } : {}) }
+    // Optional here: harnesses run this section alone.
+    const transcriptKeys = typeof petTranscriptState === 'function' ? petTranscriptState() : {}
+    return { ...state, petVisible, ...transcriptKeys, bands: state.bands.map(n => Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : 0), theme,
+      capabilities: [...(exact ? state.capabilities : state.capabilities.filter(a => ['stop','setMuted','bots'].includes(a))), 'hidePet', ...(transcriptKeys.transcriptOut ? ['transcriptIn'] : [])],
+      ...(exact && linked === target ? { owner: {runtimeId:target.runtimeId,storedId:target.storedId,profile:target.profile,connection:target.connection} } : {}) }
   }
-  const abandon = () => { clearTimeout(timer); timer = null; lease = null; route = null; pending.clear(); completed.clear(); acknowledgements.clear(); petVisible = false; update({ open: false, helper: false }) }
+  // The helper's windows are gone with the lease, the transcript window too.
+  const abandon = () => { clearTimeout(timer); timer = null; lease = null; route = null; pending.clear(); completed.clear(); acknowledgements.clear(); petVisible = false; update({ open: false, helper: false, ...(petCompanion.transcriptOut === true ? { transcriptOut: false } : {}) }) }
+  // Anything that needs the helper: the pet, desktop bot pets or the pop-out transcript.
+  const popoutNeeded = () => petVisible || petBotsOnDesktop() || petCompanion.transcriptOut === true
   // A helper whose backend stopped answering outlives it until it gives up (native_helper: 5 s without a
   // good /state), while a restarted backend no longer holds the install lock. No new helper launches
   // before `orphanUntil`, or two pets show. `unreachable`: a pulse failed without an HTTP answer since
@@ -3554,7 +3804,7 @@ function installCompanionTransport(ctx, controller) {
   const cancel = () => { recovery = null; clearTimeout(watcher); watcher = null }
   const watch = () => { clearTimeout(watcher); watcher = recovery && !disposed ? setTimeout(resume, 1000) : null }
   const routeLost = () => {
-    const back = route && !disposed && (petVisible || petBotsOnDesktop()) ? { ...route, lease, petVisible, bots: petBotsOnDesktop() } : null
+    const back = route && !disposed && popoutNeeded() ? { ...route, lease, petVisible, bots: petBotsOnDesktop(), transcriptOut: petCompanion.transcriptOut === true } : null
     if (back) teardown('route', routeName(), snapshotNow(petVisible))
     abandon()
     if (!back) return
@@ -3577,7 +3827,8 @@ function installCompanionTransport(ctx, controller) {
     }
     if (lease || launching || !at(back)) return watch()
     recovery = null
-    if (back.petVisible || (back.bots && petBotsOnDesktop())) await launch(back.petVisible, true)
+    if (back.transcriptOut) update({ transcriptOut: true })
+    if (back.petVisible || (back.bots && petBotsOnDesktop()) || back.transcriptOut) await launch(back.petVisible, true)
   }
   const pulse = async () => {
     if (disposed || !lease || pumping) return
@@ -3604,7 +3855,8 @@ function installCompanionTransport(ctx, controller) {
           let ack
           try {
             if (!sameRoute() || (!presentation().capabilities.includes(command.action) && !(['botChat','botDismiss'].includes(command.action) && botTracker?.showing(command.bot)))) throw new Error('Action unavailable')
-            await controller.action(command)
+            if (command.action === 'transcriptIn') transcriptCommand(command)
+            else await controller.action(command)
             ack = { id: command.id, ok: true }
           } catch { ack = { id: command.id, ok: false, error: 'Owner action unavailable' } }
           if (lease !== current || disposed) return
@@ -3721,14 +3973,14 @@ function installCompanionTransport(ctx, controller) {
           abandon(); petVisible = wanted
           void rest('release', current).catch(() => {})
         } else {
-          if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+          if (!popoutNeeded()) { await rest('release',current); abandon(); return }
           // Close can cancel a pending promotion while the existing bot helper stays up.
           if (showPet && !petVisible) { void pulse(); return }
           const reply = await launchOn(current, retryUntil, stale)
           if (disposed || lease !== current || stale()) return
           if (!sameRoute()) { routeLost(); return }
           if (!reply) return
-          if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+          if (!popoutNeeded()) { await rest('release',current); abandon(); return }
           update({ open: reply.running === true && petVisible, helper: reply.running === true })
           if (reply.running === true) clearTeardown(false)  // the pets are back: nothing left to explain
           else launchWhy = launchReason(reply)
@@ -3767,12 +4019,12 @@ function installCompanionTransport(ctx, controller) {
       await rest('pulse', { ...current, state:presentation(), acks:[] })
       if (disposed || lease !== current || stale()) return
       if (!sameRoute()) { routeLost(); return }
-      if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+      if (!popoutNeeded()) { await rest('release',current); abandon(); return }
       const reply = await launchOn(current, retryUntil, stale)
       if (disposed || lease !== current || stale()) return
       if (!sameRoute()) { routeLost(); return }
       if (!reply) return
-      if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+      if (!popoutNeeded()) { await rest('release',current); abandon(); return }
       update({ open: reply.running === true && petVisible, helper: reply.running === true })
       if (reply.running === true) clearTeardown(false)
       else launchWhy = launchReason(reply)
@@ -3796,7 +4048,7 @@ function installCompanionTransport(ctx, controller) {
     if (hostedPopOut()) { petCompanion.wantPopOut = false; window.dispatchEvent(new CustomEvent('talk-desktop:bots')); return }
     // Record close intent even while claim/publication/launch is unresolved.
     if (launching) return
-    if (petBotsOnDesktop() && lease) { await pulse(); return }
+    if ((petBotsOnDesktop() || petCompanion.transcriptOut === true) && lease) { await pulse(); return }
     launching = true; update({ busy: true, error: '' })
     const current = lease
     try { if (current && sameRoute()) await rest('release',current); abandon() }
@@ -3807,8 +4059,31 @@ function installCompanionTransport(ctx, controller) {
   petCompanion.syncBots = async () => {
     window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
     if (petBotsOnDesktop()) { await botTracker.refresh(); await launch(false) }
-    else if (!petVisible) await close()
+    else if (!petVisible && petCompanion.transcriptOut !== true) await close()
     else await pulse()
+  }
+  // The pop-out transcript: one more window of the same helper and lease. Opening is in-app only;
+  // the pet stays hidden if it is. On a remote chat the hosted pump (installHostedBots) serves it.
+  const transcriptCommand = command => {
+    if (typeof petTranscriptCommand === 'function') petTranscriptCommand(command)
+    else { petCompanion.transcriptOut = command.action === 'transcriptOut' }
+    if (petCompanion.transcriptOut !== true && lease && !popoutNeeded()) void close()
+  }
+  petCompanion.popTranscript = async () => {
+    if (disposed) return
+    petCompanion.userClosed = false
+    update({ transcriptOut: true })
+    if (hostedPopOut()) { window.dispatchEvent(new CustomEvent('talk-desktop:bots')); return }
+    if (lease) { await pulse(); return }
+    await launch(false)
+    // No helper came up (no desktop windows here, a refused claim): nothing is out.
+    if (!lease && petCompanion.transcriptOut === true) update({ transcriptOut: false })
+  }
+  petCompanion.dockTranscript = async () => {
+    if (disposed) return
+    transcriptCommand({ action: 'transcriptIn' })
+    if (hostedPopOut()) window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
+    else if (lease && popoutNeeded()) await pulse()
   }
   petCompanion.toggle = () => petCompanion.open ? close() : launch()
   // Restore pets (Pets & voice panel, and the palette's Pop out pet when this machine hosts windows):
@@ -4287,7 +4562,7 @@ function PetsPanel({ ctx }) {
       if (current()) { mainToggle.current.pending = false; setToggleBusy(false) }
     }
   }
-  // Moved here from the voice gear: same keys, same effects.
+  // Bot pet settings: same keys, same effects as when they lived in the old composer settings.
   const [botPlace, setBotPlace] = useState(() => ctx.storage.get(KEY_BOT_PLACE) || 'auto')
   const [botLines, setBotLines] = useState(() => ctx.storage.get(KEY_BOT_LINES) === '1')
   const [narrate, setNarrate] = useState(() => (ctx.storage.get(KEY_NARRATE) || '1') !== '0')
@@ -4300,7 +4575,7 @@ function PetsPanel({ ctx }) {
     if (!['auto', 'desktop', 'inapp'].includes(value)) return
     setBotPlace(value); ctx.storage.set(KEY_BOT_PLACE, value); void petCompanion.syncBots?.()
   }
-  // Voice engine and voice, moved here from the voice gear: same keys, read at the next call's start.
+  // Voice engine and voice: same keys, read at the next call's start.
   const [engine, setEngine] = useState(() => ctx.storage.get(KEY_ENGINE) || 'codex')
   const [voice, setVoice] = useState(() => ctx.storage.get(KEY_VOICE) || '')
   const [liveStatus, setLiveStatus] = useState(null)  // Hermes' own answer: available, reason, voice. Never a key.
@@ -4348,10 +4623,10 @@ function PetsPanel({ ctx }) {
   ] })
   return jsx('span', { 'data-context-menu-skip': 'true', style: { display: 'inline-flex', alignItems: 'center' }, children: jsx(Popover, { open, onOpenChange: setOpen, children: [
     jsx(PopoverTrigger, { asChild: true, children: jsx('button', { type: 'button', 'data-talk-pets': '', 'data-context-menu-skip': 'true', 'aria-label': 'Pets & voice',
-      title: 'Pets & voice \u2014 pet ' + sizes.pet + '%, bot pets ' + sizes.bots + '%. Sizes and settings.',
+      title: 'Pets & voice \u2014 pet ' + sizes.pet + '%, bot pets ' + sizes.bots + '%. Pets, voice, audio and account settings.',
       style: { border: 'none', background: open ? 'var(--chrome-action-hover, rgba(0,0,0,0.08))' : 'transparent', color: 'var(--ui-text-tertiary, #71717a)', cursor: 'pointer', fontSize: 11, padding: '1px 6px', borderRadius: 6, fontVariantNumeric: 'tabular-nums' },
       children: '\u{1F43E} Pets & voice' }) }),
-    jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 290, maxHeight: 'var(--radix-popover-content-available-height)', overflowY: 'auto' }, children: jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
+    jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 300, maxHeight: 'var(--radix-popover-content-available-height)', overflowY: 'auto' }, children: jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
       jsx('div', { style: { fontSize: 13, fontWeight: 700, marginBottom: 10, color: 'var(--foreground, #18181b)' }, children: 'Pets & voice' }),
       toggle('Show Hermes pet', !petOwnerConn ? 'Connect to Hermes to change its pet.' : !ownerHere ? 'Switch to the ' + petOwner + ' profile to change its pet.' : toggleBusy ? 'Updating Hermes pet…' : 'Same as Hermes Settings. Bot pets, pop-out and voice are separate.', mainOut === true, chooseMainPet, !ownerHere || !petOwnerConn || mainOut === null || toggleBusy),
       toggleErr && jsx('div', { role: 'alert', style: { fontSize: 10.5, color: 'var(--destructive, var(--foreground))', marginBottom: 8 }, children: toggleErr }),
@@ -4387,7 +4662,9 @@ function PetsPanel({ ctx }) {
         v => { setNarrate(!!v); ctx.storage.set(KEY_NARRATE, v ? '1' : '0') }),
       jsx(Button, { variant: 'secondary', size: 'sm', disabled: !botsShowing, onClick: () => { void petCompanion.resetBots?.() }, children: 'Reset bot positions' }),
       jsx('div', { style: { borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', margin: '10px 0 8px' } }),
-      jsx('div', { style: { fontSize: 11.5, fontWeight: 600, marginBottom: 6 }, children: 'Voice' }),
+      // Voice: call status, the call button and the linked-chat note, then engine and voice, then the
+      // chat handoff toggles. Audio and Account follow.
+      jsx(VoiceCallControls, { ctx }),
       jsxs(Select, { value: engine, onValueChange: chooseEngine, children: [
         jsx(SelectTrigger, { style: { width: '100%' }, 'aria-label': 'Voice engine', children: jsx(SelectValue, {}) }),
         jsxs(SelectContent, { children: [
@@ -4420,7 +4697,8 @@ function PetsPanel({ ctx }) {
           jsx(SelectTrigger, { style: { width: '100%' }, 'aria-label': 'Voice', children: jsx(SelectValue, {}) }),
           jsx(SelectContent, { children: (engine === 'codex' ? V3_VOICES : engine === 'grok' ? GROK_VOICES : engine === 'gemini' ? GEMINI_VOICES : VOICES).map(v => jsx(SelectItem, { value: v, children: v }, v)) })
         ] }),
-      jsx('div', { style: { ...muted, marginTop: 4 }, children: 'Applies to the next call.' })
+      jsx('div', { style: { ...muted, marginTop: 4, marginBottom: 10 }, children: 'Applies to the next call.' }),
+      jsx(ConfigForm, { ctx })
     ] }) })
   ] }) })
 }
@@ -4428,7 +4706,7 @@ function CompanionTranscript() {
   const [open, setOpen] = useState(false)
   useEffect(() => { const show = () => setOpen(true); window.addEventListener('talk-desktop:open-transcript', show); return () => window.removeEventListener('talk-desktop:open-transcript', show) }, [])
   if (!open) return null
-  return jsx(Dialog, { open, onOpenChange: setOpen, children: jsxs(DialogContent, { 'data-talk-companion-transcript': '', 'aria-label': 'Live transcript', style: { width: 320, maxHeight: '70vh', overflow: 'auto' }, children: [jsx(DialogTitle, { children: 'Live transcript' }), jsx('button', { 'aria-label': 'Close transcript', onClick: () => setOpen(false), children: 'Close' }), jsx(LivePanel, {})] }) })
+  return jsx(Dialog, { open, onOpenChange: setOpen, children: jsxs(DialogContent, { 'data-talk-companion-transcript': '', 'aria-label': 'Live transcript', style: { width: 320, maxHeight: '70vh', overflow: 'auto' }, children: [jsx(DialogTitle, { children: 'Live transcript' }), jsx('button', { 'aria-label': 'Close transcript', onClick: () => setOpen(false), children: 'Close' }), jsx(LivePanel, { onClose: () => setOpen(false) })] }) })
 }
 
 // ── The pet narrates background work (sub-agents) ──────────────────────────
@@ -4766,6 +5044,8 @@ function installHostedBots(ctx) {
   // leaseConn: the connection the lease was claimed for; up: its launch answered running:true;
   // lastError: why the latest claim, launch or pulse failed (Restore pets shows it).
   let leaseConn = '', up = false, lastError = ''
+  // leaseProfile: the profile the lease was claimed for (the broker rejects an owner on another route).
+  let leaseProfile = ''
   // hostEpoch: bumped when a Restore pets attempt times out, so the pump still serving it goes stale.
   let hostEpoch = 0
   // holding: a Restore pets attempt is running, so a lost lease's stand-down keeps the pop-out intent
@@ -4787,11 +5067,12 @@ function installHostedBots(ctx) {
   // wantPopOut is the intent, open means a window is up: the in-app pet only hides for the latter.
   const hostedPet = () => !disposed && petCompanion.wantPopOut === true && petCompanion.hostWindows === true && petBotConnection() !== 'local'
   const hostedBots = () => !disposed && !!botTracker?.enabled() && petBotConnection() !== 'local' && petBotPlacement() === 'desktop'
+  const hostedTranscript = () => !disposed && petCompanion.transcriptOut === true && petCompanion.hostWindows === true && petBotConnection() !== 'local'
   // A window the user closed with its own X stays closed until an explicit pop-out or bot toggle.
-  const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots())
+  const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots() || hostedTranscript())
   const closedByUser = error => /closed by the user/i.test(String(error?.message || error || ''))
   const forget = () => {
-    lease = null; leaseConn = ''; running = false; up = false; failures = 0; unreachable = false; sheet.key = ''; sheet.id = ''
+    lease = null; leaseConn = ''; leaseProfile = ''; running = false; up = false; failures = 0; unreachable = false; sheet.key = ''; sheet.id = ''
     uploaded.clear(); images.clear(); rejected.clear(); acks.clear()
     for (const name of Object.keys(feed)) delete feed[name]
   }
@@ -4896,11 +5177,17 @@ function installHostedBots(ctx) {
   }
   const presentation = spriteId => {
     const snap = liveController?.snapshot?.() || {}
+    const transcriptKeys = hostedTranscript() && typeof petTranscriptState === 'function' ? petTranscriptState() : {}
+    // The linked chat, for the window's chat tooltip: only when it is on this lease's own route.
+    const linked = liveController?.linkInfo?.().linked ? petChat : null
+    const owner = linked && linked.connection === leaseConn && linked.profile === leaseProfile ? { runtimeId: linked.runtimeId, storedId: linked.storedId, profile: linked.profile, connection: linked.connection } : null
     return {
+      ...(owner ? { owner } : {}),
       ...(snap.descriptor ? { descriptor: snap.descriptor } : {}),
       lifecycle: snap.lifecycle || 'idle', status: snap.status || '',
       // hidePet as on the local transport: without it the broker refuses the pop-out's X (409).
-      bands: Array.isArray(snap.bands) ? snap.bands : [], capabilities: [...new Set([...(Array.isArray(snap.capabilities) ? snap.capabilities : []), 'hidePet'])],
+      bands: Array.isArray(snap.bands) ? snap.bands : [], capabilities: [...new Set([...(Array.isArray(snap.capabilities) ? snap.capabilities : []), 'hidePet', ...(transcriptKeys.transcriptOut ? ['transcriptIn'] : [])])],
+      ...transcriptKeys,
       muted: !!snap.muted, petVisible: !!spriteId && petCompanion.wantPopOut === true, petSize: petSizes.pet, botSize: petSizes.bots, botReset: petBotReset,
       botsEnabled: !!botTracker?.enabled(), bots: hostedBots() ? botState() : [],
       ...(spriteId ? { pet: { spriteId } } : {}),
@@ -4914,6 +5201,11 @@ function installHostedBots(ctx) {
       if (command.action === 'botDismiss') {
         if (!botTracker?.showing(String(command.bot || ''))) throw new Error('Bot unavailable')
         botTracker.dismiss(String(command.bot || '')); return { id: command.id, ok: true }
+      }
+      if (command.action === 'linkChat') throw new Error('In-app only')
+      if (command.action === 'transcriptIn') {
+        if (typeof petTranscriptCommand === 'function') petTranscriptCommand(command); else petCompanion.transcriptOut = false
+        return { id: command.id, ok: true }
       }
       // start/stop/setMuted/chat/transcript/reply/hidePet/bots are the same owner actions the
       // local transport runs, so the hosted windows drive the real controller either way.
@@ -4944,9 +5236,10 @@ function installHostedBots(ctx) {
         if (holding && Date.now() < orphanUntil) return
         lastError = ''
         try {
-          const claimed = await petHostBridge('/companion/claim', { connection, profile: petProfileKey(petAtomGet(host.state.profile)), host: 'renderer' })
+          const claimProfile = petProfileKey(petAtomGet(host.state.profile))
+          const claimed = await petHostBridge('/companion/claim', { connection, profile: claimProfile, host: 'renderer' })
           if (stale()) { trace({ ev: 'claim-stale' }); void petHostBridge('/companion/release', claimed).catch(() => {}); return }
-          lease = claimed
+          lease = claimed; leaseProfile = claimProfile
         }
         catch (error) {
           if (stale()) return

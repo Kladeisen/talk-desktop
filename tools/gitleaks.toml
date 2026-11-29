@@ -24,3 +24,12 @@ condition = "AND"
 paths = ['''(^|/)tests/test_hermes_live\.py$''']
 regexTarget = "match"
 regexes = ['''^SECRET = "sk[-]proj-SECRETKEY1234567890"$''']
+
+# The same storage key name, mirrored in the Windows local-host topology case.
+[[allowlists]]
+description = "tools/topology/cases/t_3b96febb-windows-local-host.mjs KEY_BOT_PLACE storage key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)tools/topology/cases/t_3b96febb-windows-local-host\.mjs$''']
+regexTarget = "match"
+regexes = ['''^KEY_BOT_PLACE = 'botPlacement\.v1'$''']

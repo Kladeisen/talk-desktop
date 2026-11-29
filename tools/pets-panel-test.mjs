@@ -561,12 +561,12 @@ test('pop-out pet follows the main pet size and its pet, rail and bubble fit the
   }
 })
 
-test('voice settings no longer hold the bot pet settings, only a pointer to the Pets panel', async () => {
+test('the settings form below the panel holds no bot pet settings and no "moved to" pointer', async () => {
   const h = await setup()
   try {
     await h.flush(() => h.root.render(jsx(h.run('ConfigForm'), { ctx: h.ctx })))
     const text = h.w.document.body.textContent
-    assert.ok(text.includes('Pet settings moved to the \u{1F43E} button in the status bar.'))
+    assert.ok(!text.includes('moved to the'), 'the gear-era pointer notes are gone')
     assert.equal(h.$('[aria-label="Where bot pets appear"]'), null)
     assert.equal(h.$('[aria-label="Bot status in the pet bubble"]'), null)
     assert.ok(!text.includes('Bot pets'))
@@ -701,18 +701,17 @@ test('old saved engines keep working: "hermes" stays the OpenAI Realtime lane wi
   } finally { await h.cleanup() }
 })
 
-test('the voice gear no longer holds the engine or voice, only a pointer to the 🐾 panel', async () => {
+test('the settings form holds the chat toggles but not the engine or voice, and never rewrites the engine', async () => {
   const h = await setup({ store: { 'engine.v1': 'hermes-live' } })
   try {
     await h.flush(() => h.root.render(jsx(h.run('ConfigForm'), { ctx: h.ctx })))
-    const text = h.w.document.body.textContent, pointer = 'Voice engine and voice moved to the \u{1F43E} button in the status bar.'
+    const text = h.w.document.body.textContent
     assert.equal(h.$('[aria-label="Voice engine"]'), null)
     assert.equal(h.$('[aria-label="Voice"]'), null)
-    assert.ok(text.includes(pointer))
-    const rest = text.replace(pointer, '')
-    assert.ok(!rest.includes('Voice engine') && !rest.includes('Codex Live-1') && !rest.includes('gpt-realtime'), 'no engine field outside the pointer line')
-    assert.ok(text.includes('Work in the chat') && text.includes('Ask before sending to chat'), 'chat settings stay in the gear')
-    assert.equal(h.storage.get('engine.v1'), 'hermes-live', 'opening the gear does not rewrite the engine')
+    assert.ok(!text.includes('moved to the'), 'no pointer note')
+    assert.ok(!text.includes('Voice engine') && !text.includes('Codex Live-1') && !text.includes('gpt-realtime'), 'no engine field in the form')
+    assert.ok(text.includes('Work in the chat') && text.includes('Ask before sending to chat'), 'chat settings are in the form')
+    assert.equal(h.storage.get('engine.v1'), 'hermes-live', 'rendering the form does not rewrite the engine')
   } finally { await h.cleanup() }
 })
 

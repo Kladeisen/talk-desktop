@@ -287,6 +287,7 @@ test("sub-agent results are spoken only when they come from the call's own chat,
   h.emit('subagent.complete', subagentDone('chat-B', 'default', 'local', 'other-chat', 'FOREIGN_CHAT_RESULT'))
   h.emit('subagent.complete', subagentDone('chat-A', 'coder', 'local', 'other-profile', 'FOREIGN_PROFILE_RESULT'))
   h.emit('subagent.complete', subagentDone('chat-A', 'default', 'ssh-box', 'other-connection', 'FOREIGN_CONNECTION_RESULT'))
+  await h.advance(2000)  // the live-updates queue delivers once the line is quiet
   const said = spoken(dc)
   assert.equal(said.length, 1, 'only the own result reaches the call')
   assert.match(said[0], /OWN_RESULT/)
@@ -311,9 +312,11 @@ test('a sub-agent result without full ownership (chat, profile and connection) i
     ]
     for (const event of unowned) h.emit('subagent.complete', event)
     if (!ownerConnection) h.emit('subagent.complete', { ...subagentDone('chat-A', 'default', 'local', 'stamped', 'STAMPED') })
+    await h.advance(2000)
     assert.deepEqual(spoken(dc), [], `nothing spoken (owner connection "${ownerConnection}")`)
     if (ownerConnection) {
       h.emit('subagent.complete', subagentDone('chat-A', 'default', 'local', 'own', 'OWN_RESULT'))
+      await h.advance(2000)
       assert.equal(spoken(dc).length, 1, 'control: the fully stamped own result is still spoken')
     }
     await h.controller.action({ action: 'stop' })
@@ -322,7 +325,7 @@ test('a sub-agent result without full ownership (chat, profile and connection) i
 })
 
 const kanbanNotice = (session_id, profile, connectionId, card) =>
-  ({ type: 'status.update', session_id, profile, connectionId, payload: { kind: 'process', text: `⏸ Kanban ${card} blocked: needs input` } })
+  ({ type: 'status.update', session_id, profile, connectionId, payload: { kind: 'process', text: `⏸ Kanban ${card} blocked: needs input — ${card.slice(2).toUpperCase()} question` } })
 
 test("Kanban notices are spoken only for the call's own chat, profile and connection", async () => {
   const h = setup()
@@ -335,9 +338,11 @@ test("Kanban notices are spoken only for the call's own chat, profile and connec
   h.emit('status.update', { ...kanbanNotice('chat-A', 'default', 'local', 't_noprofile'), profile: undefined })
   h.emit('status.update', { ...kanbanNotice('chat-A', 'default', 'local', 't_noconn'), connectionId: undefined })
   h.emit('status.update', kanbanNotice('chat-A', 'default', 'local', 't_own'))
+  await h.advance(12000)  // a Kanban item waits LIVE_MERGE_MS for a wake turn, then goes out alone
   const said = spoken(dc)
-  assert.equal(said.length, 1, 'only the own notice reaches the call: ' + said.map(t => t.match(/t_\w+/)?.[0]).join(', '))
-  assert.match(said[0], /t_own/)
+  assert.equal(said.length, 1, 'only the own notice reaches the call: ' + said.join(' | '))
+  assert.match(said[0], /OWN question/)
+  assert.doesNotMatch(said[0], /t_own|OTHER|NOSESSION|NOPROFILE|NOCONN/, 'no card id, no foreign notice')
   await h.controller.action({ action: 'stop' })
   assert.deepEqual(h.open(), IDLE)
 })
@@ -348,15 +353,18 @@ test('call-time listeners use the plugin-scoped ctx.onEvent, and none are left a
   await h.controller.action({ action: 'start' })
   const dc = h.peers[0].dc
   assert.deepEqual(h.hostListeners(), atLoad, 'the call adds no bare host.onEvent listeners')
-  assert.deepEqual(h.pluginListeners(), { 'status.update': 1, 'subagent.complete': 1 })
+  // The live-updates queue listens to the owner chat's turns for the whole call.
+  const callListeners = { 'status.update': 1, 'subagent.complete': 1, 'message.start': 1, 'message.delta': 1, 'message.complete': 1 }
+  assert.deepEqual(h.pluginListeners(), callListeners)
   h.deliver(dc, 'item-A1', 'Inspect the first document'); await flush()
   assert.deepEqual(h.hostListeners(), atLoad, 'delegated work adds no bare host.onEvent listeners')
-  assert.deepEqual(h.pluginListeners(), { 'status.update': 1, 'subagent.complete': 1, 'message.delta': 1, 'message.complete': 1, error: 1 })
+  assert.deepEqual(h.pluginListeners(), { ...callListeners, 'message.delta': 2, 'message.complete': 2, error: 1 })
   h.emit('subagent.complete', subagentDone('chat-A', 'default', 'local', 'own', 'OWN_RESULT'))
+  await h.advance(2000)
   assert.equal(spoken(dc).length, 1, 'the own result still reaches the call through ctx.onEvent')
   h.emit('message.complete', { session_id: 'chat-A', profile: 'default', connectionId: 'local', text: 'DONE' })
   await h.advance(300)
-  assert.deepEqual(h.pluginListeners(), { 'status.update': 1, 'subagent.complete': 1 }, 'delegation listeners leave when the work settles')
+  assert.deepEqual(h.pluginListeners(), callListeners, 'delegation listeners leave when the work settles')
   await h.controller.action({ action: 'stop' })
   assert.deepEqual(h.pluginListeners(), {}, 'no call listeners left after Stop')
   assert.deepEqual(h.hostListeners(), atLoad)
@@ -518,7 +526,9 @@ test('Hermes Live: work queued in a hung-up call is dropped, never run or read b
   const { oldDc, newDc } = await replaceCallWhileWorkIsPending(h)
   assert.deepEqual(h.submits, ['chat-A: [voice] Inspect the first document'], 'A2 is not retargeted to chat B')
   assert.deepEqual(oldDc.late.filter(m => m.type === 'session.commentary.append'), [], 'no read-back on the dead call')
-  assert.deepEqual(newDc.sent.filter(m => m.type === 'session.commentary.append'), [], 'no read-back into the new call')
+  assert.deepEqual(newDc.sent.filter(m => m.type === 'session.commentary.append' && m.delegation_id !== null), [], 'no read-back into the new call')
+  // chat-B's own turn is a live update of the new call (a background notice, no delegation), never the old work.
+  assert.ok(!newDc.sent.some(m => /FIRST_DOCUMENT_RESULT|pending correction/.test(String(m.content || ''))))
   assert.equal(h.run('_delegBusy'), false)
   await h.controller.action({ action: 'stop' })
   assert.deepEqual(h.open(), IDLE)
@@ -548,10 +558,12 @@ test("Hermes Live: sub-agent and Kanban notices are spoken only for the call's o
   h.emit('status.update', kanbanNotice('chat-B', 'default', 'local', 't_otherchat'))
   h.emit('status.update', kanbanNotice('chat-A', 'coder', 'local', 't_otherprofile'))
   h.emit('status.update', kanbanNotice('chat-A', 'default', 'local', 't_own'))
+  await h.advance(12000)  // one queued delivery: the result now, the Kanban item joins the next one
+  await h.advance(25000)
   const said = sentOf(dc, 'session.commentary.append')
   assert.deepEqual(said.map(m => m.delegation_id), [null, null], 'background notices belong to no delegation')
-  assert.match(said[0].content, /OWN_RESULT/); assert.match(said[1].content, /t_own/)
-  assert.ok(!said.some(m => /FOREIGN|t_other/.test(m.content)))
+  assert.match(said[0].content, /OWN_RESULT/); assert.match(said[1].content, /OWN question/)
+  assert.ok(!said.some(m => /FOREIGN|OTHER|t_own/.test(m.content)))
   assert.deepEqual(dc.sent.filter(m => m.type !== 'session.commentary.append'), [], 'nothing in another engine\u2019s protocol')
   await h.controller.action({ action: 'stop' })
   assert.deepEqual(h.open(), IDLE)
@@ -729,7 +741,7 @@ for (const [label, engine] of engines) {
 
 // #6: a Start that cannot run says why, once, and opens nothing.
 const NO_CHAT = 'Open a chat first — voice talks to a chat'
-const OTHER_CHAT = "Voice is linked to another chat — press the pet's chat button to link this one"
+const OTHER_CHAT = "Voice is linked to another chat — use Link this chat in 🐾 Pets & voice to switch"
 test('Start with no chat to talk to (fresh draft) says "Open a chat first" once and opens no mic', async () => {
   const h = setup()
   h.focus('', '')

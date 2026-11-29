@@ -73,7 +73,7 @@ def test_transcript_user_label_is_not_a_hardcoded_name():
     """
     src = _src()
     assert "Nacho" not in src, "hardcoded owner name found in desktop/plugin.js"
-    assert re.search(r"children: isUser \? 'You'", src), "user label is not English/owner-neutral"
+    assert re.search(r"label: isUser \? 'You'", src), "user label is not English/owner-neutral"
 
 
 def _async_fn_body(src: str, name: str) -> str:

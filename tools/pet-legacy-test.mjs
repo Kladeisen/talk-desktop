@@ -452,19 +452,13 @@ test('separate pet mute button toggles the owned session without hangup or drag'
   } finally { await h.cleanup() }
 })
 
-test('composer settings remain separate and pet transcript uses the persistent shared dialog', async () => {
+test('no settings gear on the pet or the composer and pet transcript uses the persistent shared dialog', async () => {
   const h = await setup()
   try {
     const pet = h.pet(); await h.flush()
     assert.equal(pet.querySelector('[data-talk-pet-action="gear"]'), null, 'pet settings button removed')
-    const gear = h.w.document.querySelector('[data-talk-live-gear]')
-    assert.ok(gear, 'composer settings remain available')
-    await h.flush(() => gear.click())
-    assert.equal(gear.getAttribute('aria-expanded'), 'true')
-    assert.equal(h.w.document.querySelectorAll('[data-test-popover]').length, 1)
-    assert.ok(h.w.document.body.textContent.includes('Voice engine'))
-    assert.equal(pet.querySelector('[data-test-popover]'), null)
-    await h.flush(() => gear.click())
+    // Settings live in the status-bar Pets & voice panel (tools/cogwheel-to-pets-test.mjs).
+    assert.equal(h.w.document.querySelector('[data-talk-live-gear]'), null, 'composer gear removed')
     assert.equal(h.w.document.querySelectorAll('[data-test-popover]').length, 0)
     await h.flush(() => vm.runInContext('bus.set({ live: true, stage: "connected" }); pushTranscript("user", "actual shared transcript")', h.context))
     const tr = pet.querySelector('[data-talk-pet-action="transcript"]')

@@ -119,6 +119,7 @@ own size, set from the 🐾 panel.
 - 🤖 **Persona-aware** — the voice session adopts the active bot's `SOUL.md` identity. Built-in UI and voice instructions are English-only in this local installation; custom identity/directive content is preserved. See [model context language](docs/model-context-language.md).
 - 📝 **Live transcript** — iMessage-style bubbles (you / bot), streaming deltas, tool activity chips.
 - 🛠️ **Tools from voice** — the model can run tasks: by default they are delegated into the **exact chat captured when voice starts**, i.e. your own agent with **your** models and providers. A voice-side delegation policy keeps this clean (only real task requests are delegated, fillers stay conversational) and an internal queue prevents overlapping runs. An opt-in server-agent mode also exists.
+- 📣 **Live updates during a call** — the call tells you, briefly, what happens in its linked chat: new agent replies (not the one it is already reading back to you), finished, blocked (“needs your answer”), given-up or crashed Kanban cards, newly filed cards and sub-agent results. Updates wait until nobody is talking, come at most once every 20 s as one combined message, merge a Kanban notice with the agent turn it triggers, and never read card ids, hashes, paths, links, code or tables aloud. Nothing is sent after hang-up (`tools/live-updates-test.sh`).
 - 🎚️ **Audio & call controls** — device pickers, built-in mic test, one-tap **mute** and hang-up right in the composer.
 - 📊 **Usage panels** — measured voice minutes (rolling windows) and the Codex plan bucket.
 - 🖥️ **Works on remote chats** — bot pets follow the connection you are on (SSH host, remote gateway), and the pop-out pet is hosted by the machine you are looking at while the chat lives elsewhere.
@@ -216,8 +217,10 @@ The desktop app discovers the desktop half from the plugin folder
 ## First run
 
 1. The mic button appears in the composer (next to the `+` row). Click to start a call.
-2. Open the gear ⚙ for settings: **Bot → Voice engine → Voice → Audio**.
+2. Open **🐾 Pets & voice** in the status bar for settings: **Pets → Bot pets → Voice → Audio → Account**.
 3. If this is a fresh machine: sign in to Codex first (`codex login`) or use the in-panel session flow.
+4. Voice talks to the pet's **linked chat**. The pet's chat button opens it (its first use links the chat
+   you are in); **Link this chat** in the panel's Voice section switches it while no call or reply is in flight.
 
 ## Discord (default profile)
 
@@ -252,8 +255,8 @@ separate pop-out and live voice are unchanged. Pet selection and roaming remain 
 
 First-run gotchas:
 
-- **No sign-in prompt?** The voice session needs a ChatGPT-plan Codex login. Open the mic
-  config (gear while the plugin is visible) → the auth card shows your sign-in state and a
+- **No sign-in prompt?** The voice session needs a ChatGPT-plan Codex login. Open
+  **🐾 Pets & voice** in the status bar → the Account section shows your sign-in state and a
   **Sign in** button: it opens `auth.openai.com/codex/device` with a code to type.
   Nothing to copy by hand from a terminal.
 - **`codex` not found in the dashboard logs?** The backend resolves `codex` from
@@ -482,6 +485,14 @@ workflow runs the backend tests on Windows, macOS and Linux. It cannot show how
 the pets look on those systems.
 
 ### Native pop-out (Linux Wayland)
+
+The live transcript pops out too: the arrow in the transcript popover's header (**Pop out
+transcript** / **Dock transcript**) opens it as one more window of the same helper and lease
+(320×420, bottom-right, above windows but below the pets, no keyboard focus, dragged by its
+header). It shows the same bubbles and call state, and its **Hang up** runs the app's own stop.
+**Dock** closes it and opens the transcript in Hermes; **X** closes it. Both hide the window at
+once; if the app no longer answers and nothing else is popped out, the helper quits. The window is
+session-only and stays open with the final transcript after a call ends.
 
 Click the round **pop-out arrow** beside the in-app pet's chat/transcript controls.
 Its accessible title toggles between **Pop out pet** and **Close pop-out pet**

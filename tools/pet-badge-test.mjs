@@ -208,7 +208,7 @@ test('fresh verified focused chat advertises the same start through the pop-out'
     assert.ok(h.companion().snapshot().capabilities.includes('start'))
     await React.act(async()=>h.contributions.find(c=>c.id==='pippa-pop-out').data.run())
     assert.ok(presented.capabilities.includes('start'),'transport must not discard a valid first start')
-    assert.equal(presented.owner.storedId,'fresh-stored')
+    assert.equal(presented.owner,undefined,'nothing linked yet: no owner, so the window offers Link and open')
     assert.equal(vm.runInContext('petChat',h.context),null,'reading eligibility must not reassign the pet')
     assert.equal(h.captures(),0)
   } finally {await h.cleanup()}
@@ -604,7 +604,7 @@ test('urgent acknowledgements retain retry backoff, serialization and disposal',
     assert.equal(h.captures(),0)
   } finally {await h.cleanup()}
 })
-test('idle chat button retargets to the selected Hermes chat and opens it',async()=>{
+test('idle chat button opens the linked chat; only Link this chat moves it',async()=>{
   const h=await setup()
   try {
     await h.flush(()=>h.focus('ra','sa','owner'))
@@ -612,8 +612,12 @@ test('idle chat button retargets to the selected Hermes chat and opens it',async
     await h.companion().action({action:'chat'})
     await h.flush(()=>h.focus('rb','sb','owner'))
     await h.companion().action({action:'chat'})
-    assert.deepEqual(h.opened.map(o=>o.id),['sa','sb'],'each idle press opens the chat selected at that moment')
-    assert.equal(h.companion().startTarget().runtimeId,'rb','next call targets the retargeted chat')
+    assert.deepEqual(h.opened.map(o=>o.id),['sa','sa'],'the first press links the selected chat; later presses open that link')
+    assert.equal(h.companion().startTarget().runtimeId,'ra','an idle press never relinks')
+    await h.companion().action({action:'linkChat'})
+    await h.companion().action({action:'chat'})
+    assert.deepEqual(h.opened.map(o=>o.id),['sa','sa','sb'],'Link this chat moves the link')
+    assert.equal(h.companion().startTarget().runtimeId,'rb','next call targets the newly linked chat')
     assert.equal(h.captures(),0)
   } finally { await h.cleanup() }
 })
@@ -629,7 +633,7 @@ test('chat button keeps its link while the linked chat works or a call is live',
     assert.equal(h.opened.at(-1).id,'sa','live call keeps its chat')
     await h.flush(()=>vm.runInContext('bus.set({live:false,stage:"idle"})',h.context))
     await h.companion().action({action:'chat'})
-    assert.equal(h.opened.at(-1).id,'sb','once idle, the press moves to the selected chat')
+    assert.equal(h.opened.at(-1).id,'sa','once idle, the press still opens the linked chat (no silent relink)')
   } finally { await h.cleanup() }
 })
 test('a finished result keeps the chat button on that chat until the status clears',async()=>{
@@ -642,7 +646,7 @@ test('a finished result keeps the chat button on that chat until the status clea
     assert.equal(h.opened.at(-1).id,'sa','Finished bubble still opens its result')
   } finally { await h.cleanup() }
 })
-test('profile switch stops captured call; afterwards an idle press follows the selected chat',async()=>{
+test('profile switch stops captured call; afterwards an idle press opens the linked chat on its own profile',async()=>{
   const h=await setup()
   try {
     h.focus('ra','sa','a')
@@ -651,7 +655,7 @@ test('profile switch stops captured call; afterwards an idle press follows the s
     h.focus('rb','sb','b')
     assert.equal(h.w.closes,1)
     await h.companion().action({action:'chat'})
-    assert.equal(h.opened[0].id,'sb');assert.equal(h.opened[0].options.profile,'b')
+    assert.equal(h.opened[0].id,'sa');assert.equal(h.opened[0].options.profile,'a')
   } finally { await h.cleanup() }
 })
 test('needs-you badge: pushed approval outranks Working on both pets and clears on resolve', async () => {
