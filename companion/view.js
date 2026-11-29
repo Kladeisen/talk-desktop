@@ -8,6 +8,9 @@
   let controlBounds = null
   const replies = new Map()
   let notice = '', noticeTimer = null
+  let closing = null, closedLocally = false  // pending hidePet {id, timer}; the helper was asked to close
+  const closeSettled = () => { if (!closing) return; clearTimeout(closing.timer); closing = null; layout() }
+  const closeLocally = () => { if (closedLocally) return; closedLocally = true; if (closing) clearTimeout(closing.timer); closing = null; post({type:'close'}) }
   const narration = () => state?.narration && state.narration.until > Date.now() ? state.narration : null
   const attention = () => state?.attention?.kind ? state.attention : null
   const bubbleText = () => notice || (state ? ((attention() && petAttentionLabel(attention().kind)) || (t=>t&&(t=t.split(' — ')[0].replace(/\s*\([^)]*\)\s*$/,''),t.length>18?t.slice(0,17).trimEnd()+'…':t))(narration()?.text) || state.status || (state.lifecycle==='connected'?(state.muted?'Microphone muted':'Live Voice'):state.lifecycle==='connecting'?'Connecting':state.lifecycle==='error'?'Voice unavailable':petReplyHint)) : (bubble.dataset.offline || 'Owner connecting'))
@@ -53,7 +56,9 @@
     }
     const close=document.getElementById('close')
     const utility=controlGeometry.utility
-    Object.assign(close.style,{right:'auto',left:utility.left+'px',top:utility.top+'px',width:utility.size+'px',height:utility.size+'px',visibility:utility.visible?'visible':'hidden'})
+    Object.assign(close.style,{right:'auto',left:utility.left+'px',top:utility.top+'px',width:utility.size+'px',height:utility.size+'px',visibility:utility.visible?'visible':'hidden',cursor:closing?'not-allowed':'pointer'})
+    // Pending like the other buttons; a disabled button keeps its input rectangle.
+    close.disabled=!!closing;close.setAttribute('aria-busy',String(!!closing))
     Object.assign(bubble.style,{left:geometry.left+'px',top:geometry.top+'px',visibility:geometry.bubbleVisible?'visible':'hidden'})
     const rectangles=[[art.left,art.top,art.width,art.height]]
     for(const button of [...buttons.values(),close,bubble])if(!button.hidden&&button.style.visibility!=='hidden') {
@@ -63,10 +68,16 @@
     if(key!==shapeKey){shapeKey=key;post({type:'shape',rectangles})}
   }
   window.petReceive = message => {
-    if(message.error) {state=null;pending.clear();replies.clear();bubble.dataset.offline=message.error;paintBubble();layout();return}
-    if(message.warning) {flash(message.warning);return}
-    if(generation && generation!==message.generation){pending.clear();replies.clear()}
+    if(message.error) {state=null;pending.clear();replies.clear();bubble.dataset.offline=message.error;if(closing)closeLocally();paintBubble();layout();return}
+    if(message.warning) {if(closing&&message.failed===closing.id){closeLocally();return}flash(message.warning);return}
+    if(generation && generation!==message.generation){pending.clear();replies.clear();if(closing)closeLocally()}
     generation=message.generation;state=message.state
+    if(closing) {
+      // The owner answered, or already hid the pet (bot windows may stay): nothing left to close here.
+      const ack=message.acks?.[closing.id]
+      if(ack?.ok===false)closeLocally()
+      else if(ack?.ok===true||state?.petVisible===false)closeSettled()
+    }
     // The Pets panel's main-pet size (100% = .8, the old default); the helper sizes the window to match.
     scale=.8*(state?.petSize||100)/100;pet.style.width=192*scale+'px';pet.style.height=208*scale+'px'
     loadSheet(state?.pet)
@@ -139,7 +150,17 @@
   pet.addEventListener('pointerup',endDrag)
   pet.addEventListener('pointercancel',endDrag)
   pet.addEventListener('lostpointercapture',endDrag)
-  document.getElementById('close').onclick=()=>{if(generation)post({type:'command',command:{id:'pet-close-'+Date.now().toString(36)+'-'+(++requestSerial),generation,action:'hidePet'}})}
+  // Close always works. The owner hides the pet when it can (hidePet). With no owner presentation,
+  // an owner that does not offer hidePet, a rejected or stale command, or no answer within the
+  // buttons' 16 s, the helper closes this window itself; the broker tells the owner the user closed it.
+  document.getElementById('close').onclick=()=>{
+    if(closing||closedLocally)return
+    if(!generation||!state||!state.capabilities?.includes('hidePet')){closeLocally();return}
+    const id='pet-close-'+Date.now().toString(36)+'-'+(++requestSerial).toString(36)
+    closing={id,timer:setTimeout(()=>{if(closing?.id===id){flash('Action timed out');closeLocally()}},16000)}
+    layout()
+    post({type:'command',command:{id,generation,action:'hidePet'}})
+  }
   petQuickReply(bubble,{
     send:text=>{
       if(!state?.capabilities?.includes('reply')){flash(state?'Open a chat first':'Pet is disconnected');return}

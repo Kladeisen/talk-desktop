@@ -3433,6 +3433,8 @@ function installCompanionTransport(ctx, controller) {
   const at = r => petAtomGet(host.state.connectionId) === r.connection && petProfileKey(petAtomGet(host.state.profile)) === r.profile
   const sameRoute = () => route && at(route)
   const report = error => host.notify?.({ kind: 'error', message: String(error?.message || 'Pop-out pet unavailable').slice(0, 180) })
+  // The broker answers 410 "Pop-out closed by the user" to the lease whose window the user closed itself.
+  const petUserClosed = error => /closed by the user/i.test(String(error?.message || error || ''))
   const rest = (path, body) => ctx.rest('/companion/' + path, { method: 'POST', body, timeoutMs: path==='launch'?20000:4000 })
   const presentation = () => {
     const state = controller.snapshot()
@@ -3466,7 +3468,14 @@ function installCompanionTransport(ctx, controller) {
     if (!back || disposed) return
     if (lease || launching || !at(back)) return watch()
     // Its own issuing route: retire the old lease (usually expired already) before a new claim.
-    if (back.lease) { const old = back.lease; back.lease = null; await rest('release', old).catch(() => {}); if (recovery !== back) return }
+    // A pop-out the user closed with its own X while the route was away stays closed: the broker says so
+    // on release (userClosed before the helper is reaped, 410 after).
+    if (back.lease) {
+      const old = back.lease; back.lease = null
+      const closed = await rest('release', old).then(reply => reply?.userClosed === true, petUserClosed)
+      if (recovery !== back) return
+      if (closed) { userClosed(); return }
+    }
     if (lease || launching || !at(back)) return watch()
     recovery = null
     if (back.petVisible || (back.bots && petBotsOnDesktop())) await launch(back.petVisible, true)
@@ -3485,6 +3494,7 @@ function installCompanionTransport(ctx, controller) {
       succeeded = true
       backingOff = false
       sent.forEach(ack => acknowledgements.delete(ack.id))
+      if (reply.userClosed === true) { void rest('release', current).catch(() => {}); userClosed(); return }
       update({ open: reply.helper === true && petVisible, helper: reply.helper === true })
       for (const command of (reply.commands || []).slice(0,32)) {
         if (command.generation !== current.generation) continue
@@ -3505,7 +3515,8 @@ function installCompanionTransport(ctx, controller) {
         })()
         pending.set(command.id, operation)
       }
-    } catch {
+    } catch (error) {
+      if (lease === current && petUserClosed(error)) { userClosed(); return }
       backingOff = true
       if (Date.now()-lastSuccess > 6000) abandon()
     } finally {
@@ -3513,11 +3524,16 @@ function installCompanionTransport(ctx, controller) {
       if (lease && !disposed) timer = setTimeout(pulse,succeeded && acknowledgements.size ? 0 : 200)
     }
   }
+  // The user closed the pop-out from its own X (the helper closed itself): end this lease and keep
+  // it closed. Only an explicit pop-out or bot toggle opens windows again. The latch is shared with the
+  // hosted pump (installHostedBots), so switching to a chat on another connection does not reopen them.
+  const userClosed = () => { cancel(); petCompanion.userClosed = true; petCompanion.wantPopOut = false; abandon() }
   // Windows for a chat on another connection are hosted here (installHostedBots); the local
   // lease path below only ever owns a backend on this machine.
   const hostedPopOut = () => String(petAtomGet(host.state.connectionId) || '') !== 'local' && petCompanion.hostWindows === true
   const launch = async (showPet = true, auto = false) => {
     if (disposed || launching) return
+    if (!auto) petCompanion.userClosed = false  // an explicit pop-out or bot toggle reopens windows
     // The load-time probe can miss a backend that had not been spawned yet, so an explicit
     // pop-out asks once more. Keep the call optional: the transport section also runs in
     // harnesses that only provide the lease path.
@@ -4461,7 +4477,9 @@ function installHostedBots(ctx) {
   // wantPopOut is the intent, open means a window is up: the in-app pet only hides for the latter.
   const hostedPet = () => !disposed && petCompanion.wantPopOut === true && petCompanion.hostWindows === true && petBotConnection() !== 'local'
   const hostedBots = () => !disposed && !!botTracker?.enabled() && petBotConnection() !== 'local' && petBotPlacement() === 'desktop'
-  const hostedHere = () => hostedPet() || hostedBots()
+  // A window the user closed with its own X stays closed until an explicit pop-out or bot toggle.
+  const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots())
+  const closedByUser = error => /closed by the user/i.test(String(error?.message || error || ''))
   const forget = () => {
     lease = null; running = false; failures = 0; sheet.key = ''; sheet.id = ''
     uploaded.clear(); images.clear(); rejected.clear(); acks.clear()
@@ -4483,7 +4501,9 @@ function installHostedBots(ctx) {
   const release = async () => {
     const current = lease
     forget()
-    if (current) await petHostBridge('/companion/release', current).catch(() => {})
+    // A user close the broker recorded before this release (helper not reaped yet, or 410 after) is final too.
+    const closed = current ? await petHostBridge('/companion/release', current).then(reply => reply?.userClosed === true, closedByUser) : false
+    if (closed) { trace({ ev: 'user-closed' }); petCompanion.userClosed = true; petCompanion.wantPopOut = false }
     standDown()
   }
   const botState = () => (botTracker?.bots() || []).map(bot => {
@@ -4558,7 +4578,8 @@ function installHostedBots(ctx) {
     return {
       ...(snap.descriptor ? { descriptor: snap.descriptor } : {}),
       lifecycle: snap.lifecycle || 'idle', status: snap.status || '',
-      bands: Array.isArray(snap.bands) ? snap.bands : [], capabilities: Array.isArray(snap.capabilities) ? snap.capabilities : [],
+      // hidePet as on the local transport: without it the broker refuses the pop-out's X (409).
+      bands: Array.isArray(snap.bands) ? snap.bands : [], capabilities: [...new Set([...(Array.isArray(snap.capabilities) ? snap.capabilities : []), 'hidePet'])],
       muted: !!snap.muted, petVisible: !!spriteId && petCompanion.wantPopOut === true, petSize: petSizes.pet, botSize: petSizes.bots, botReset: petBotReset,
       botsEnabled: !!botTracker?.enabled(), bots: hostedBots() ? botState() : [],
       ...(spriteId ? { pet: { spriteId } } : {}),
@@ -4618,6 +4639,7 @@ function installHostedBots(ctx) {
       const sent = [...acks.values()]
       const reply = await petHostBridge('/companion/pulse', { ...lease, state: presentation(spriteId), acks: sent })
       sent.forEach(ack => acks.delete(ack.id))
+      if (reply?.userClosed === true) { await userClosed(); return }
       if (!running) {
         running = true
         await petHostBridge('/companion/launch', lease, 20000).then(r => {
@@ -4636,9 +4658,18 @@ function installHostedBots(ctx) {
       if (dispatched) followUp = true
       failures = 0
     } catch (error) {
+      if (closedByUser(error)) { await userClosed(); return }
       trace({ ev: 'pulse-failed', why: String(error?.message || error).slice(0, 140), n: failures + 1 })
       if (++failures > 3) await release()
     } finally { pumping = false }
+  }
+  // The helper closed itself from its X: drop the lease and do not re-claim for the bot pets either.
+  const userClosed = async () => {
+    trace({ ev: 'user-closed' })
+    petCompanion.userClosed = true
+    petCompanion.wantPopOut = false
+    await release()
+    hostUpdate({ open: false })
   }
   const tick = () => { void pump().finally(schedule) }
   const schedule = () => {

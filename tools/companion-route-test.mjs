@@ -14,16 +14,23 @@ const NOTICE = 'Pets closed: Hermes switched to another profile. They come back 
 
 // Mirrors dashboard/companion_broker.py: claim/pulse/launch/release, 8 s lease, close() ends the helper.
 function fakeBroker(route, clock) {
-  let owner = null, issued = 0
+  let owner = null, issued = 0, closedBy = null
   const b = { route, helper: false, terminations: 0 }
   const close = () => { owner = null; if (b.helper) { b.helper = false; b.terminations++ } }
   const expire = () => { if (owner && clock() - owner.pulse > 8000) close() }
   const auth = body => {
     expire()
-    if (!owner || body.token !== owner.token) throw Error('Owner unavailable')
+    if (!owner || body.token !== owner.token) {
+      if (closedBy && body.token === closedBy) throw Error('410: Pop-out closed by the user')
+      throw Error('Owner unavailable')
+    }
     if (body.generation !== owner.generation) throw Error('Stale owner generation')
   }
+  const userClosed = token => closedBy && token === closedBy ? { userClosed: true } : {}
   return Object.assign(b, {
+    // The helper closed itself from its X (/closed, or its USER_CLOSE_EXIT exit code). Until watch()
+    // reaps it the lease is alive and says userClosed; once reaped the token answers 410.
+    userClose: ({ reaped }) => { closedBy = owner.token; if (reaped) { b.helper = false; owner = null } },
     claim: body => {
       expire()
       if (owner) throw Error('Companion already has an owner')
@@ -31,9 +38,9 @@ function fakeBroker(route, clock) {
       owner = { token: route + '#' + ++issued, generation: 'g' + issued, pulse: clock() }
       return { token: owner.token, generation: owner.generation }
     },
-    pulse: body => { auth(body); owner.pulse = clock(); return { generation: owner.generation, commands: [], helper: b.helper } },
+    pulse: body => { auth(body); owner.pulse = clock(); return { generation: owner.generation, commands: [], helper: b.helper, ...userClosed(owner.token) } },
     launch: body => { auth(body); b.helper = true; owner.pulse = clock(); return { running: true, ready: true } },
-    release: body => { auth(body); close(); return { released: true } },
+    release: body => { auth(body); close(); return { released: true, ...userClosed(body.token) } },
     snapshot: () => { expire(); return { owner: !!owner, helper: b.helper, terminations: b.terminations } },
   })
 }
@@ -130,6 +137,32 @@ for (const [what, bots, show] of [['the pop-out', false, true], ['desktop bot pe
       assert.equal(h.broker('local/default').snapshot().helper, true)
       await h.advance(20000)
       assert.equal(h.broker('local/default').snapshot().helper, true, 'the new lease is kept alive')
+    } finally { h.done() }
+  })
+}
+
+// Same recovery as above, but the user closed the old pop-out with its own X while the route was away.
+for (const [when, reaped] of [['after the helper was reaped (410)', true], ['before the helper was reaped (userClosed on release)', false]]) {
+  test(`returning to the owner profile does not relaunch a pop-out the user closed ${when}`, async () => {
+    const h = setup()
+    try {
+      await h.openPet()
+      h.switchTo('local', 'dummy')
+      await h.advance(1000)
+      assert.equal(h.notices.length, 1, 'route lost, recovery pending')
+      h.broker('local/default').userClose({ reaped })
+      h.switchTo('local', 'default')
+      await h.advance(3000)
+      assert.ok(h.requests.some(r => r.op === 'release' && r.token === 'local/default#1'), 'the old lease was retired')
+      assert.deepEqual(h.claims(), ['local/default'], 'no second claim')
+      assert.equal(h.requests.filter(r => r.op === 'launch').length, 1, 'no relaunch')
+      assert.deepEqual([h.companion.open, h.companion.helper], [false, false])
+      assert.equal(h.broker('local/default').snapshot().helper, false)
+      await h.advance(20000)
+      assert.deepEqual(h.claims(), ['local/default'], 'still closed later')
+      await h.openPet()
+      assert.deepEqual(h.claims(), ['local/default', 'local/default'], 'an explicit pop-out opens it again')
+      assert.equal(h.companion.open, true)
     } finally { h.done() }
   })
 }

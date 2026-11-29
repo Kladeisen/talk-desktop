@@ -143,8 +143,30 @@ def evaluate(value):
 def stop(*args):
     if stopping.is_set(): return False
     stopping.set()
+    return quit_windows()
+
+def quit_windows(*args):
     for surface in bot_windows.values(): surface.win.destroy()
     bot_windows.clear();win.destroy();Gtk.main_quit();return False
+
+USER_CLOSE_EXIT=3  # dashboard/companion_broker.py USER_CLOSE_EXIT: "the user closed me", even if /closed was lost
+closed_by_user=False
+
+def close_locally():
+    """The view's X when the owner cannot hide the pet: vanish now, tell the broker it was the
+    user (so the owner does not relaunch), then quit. Bot windows close with the helper.
+    Stopping first ends the poll, so no late presentation can map the pet again. The exit code
+    carries the same fact, so a failed /closed POST cannot turn this into an ordinary exit."""
+    global closed_by_user
+    if stopping.is_set(): return
+    stopping.set();closed_by_user=True
+    win.hide()
+    for surface in bot_windows.values(): surface.win.hide()
+    def report():
+        try: request('/closed',{})
+        except Exception: pass
+        GLib.idle_add(quit_windows)
+    threading.Thread(target=report,daemon=True).start()
 
 def message(manager,result):
     try:
@@ -155,7 +177,7 @@ def message(manager,result):
             ready=True
             main_sprite=None  # a (re)loaded page has no sheet yet
             threading.Thread(target=lambda:request('/ready',{}),daemon=True).start()
-        elif kind=='close': stop()
+        elif kind=='close': close_locally()
         elif kind=='keyboard':
             # Keyboard only while the quick-reply field is open; never steal focus otherwise.
             mode=GtkLayerShell.KeyboardMode.EXCLUSIVE if data.get('on') is True else GtkLayerShell.KeyboardMode.NONE
@@ -222,7 +244,10 @@ def worker():
                 try: command=queue.get_nowait()
                 except Empty: break
                 try: request('/command',command)
-                except Exception: GLib.idle_add(evaluate,{'warning':'Action unavailable'})
+                except Exception:
+                    # Name the refused command so a pending Close can fall back to closing locally.
+                    failed=command.get('id') if isinstance(command,dict) else None
+                    GLib.idle_add(evaluate,{'warning':'Action unavailable',**({'failed':failed} if isinstance(failed,str) else {})})
             result=request('/state',{})
             last=time.monotonic()
             complete=fetch_sprites(result)
@@ -238,3 +263,4 @@ win.connect('destroy',stop)
 signal.signal(signal.SIGTERM,lambda *args:GLib.idle_add(stop))
 signal.signal(signal.SIGINT,lambda *args:GLib.idle_add(stop))
 Gtk.main()
+sys.exit(USER_CLOSE_EXIT if closed_by_user else 0)

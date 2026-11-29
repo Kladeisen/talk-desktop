@@ -40,6 +40,8 @@ MAX_BODY = 16384
 # keeps its small cap.
 MAX_IMAGE_BODY = 11_500_000
 LEASE_SECONDS = 8
+# native_helper.py exits with this after the user closed it from its own X (see Broker.close).
+USER_CLOSE_EXIT = 3
 
 def wayland_display():
     """Compositor socket name: the env var when set, else this session's own socket.
@@ -116,6 +118,8 @@ class Broker:
         self.view_token = None
         self.ready = threading.Event()
         self.closed = threading.Event()
+        # Token of the lease whose pop-out the user closed from the window itself (helper /closed).
+        self.closed_by_user = None
         atexit.register(self.close)
 
     def fail(self, code, message):
@@ -282,6 +286,9 @@ class Broker:
     def authenticate(self, data):
         self.expire()
         if not self.owner or not secrets.compare_digest(str(data.get('token','')), self.owner['token']):
+            # That lease ended because the user closed the pop-out: say so, so the owner does not relaunch it.
+            if self.closed_by_user and secrets.compare_digest(str(data.get('token','')), self.closed_by_user):
+                self.fail(410, 'Pop-out closed by the user')
             self.fail(401, 'Owner unavailable')
         if data.get('generation') != self.owner['generation']:
             self.fail(409, 'Stale owner generation')
@@ -388,7 +395,18 @@ class Broker:
                     self.fail(400, 'Invalid acknowledgement')
                 if ack.get('id') in self.pending:
                     self.complete(ack['id'], {'ok':ack['ok'],'error':str(ack.get('error',''))[:100]})
-            return {'generation':self.owner['generation'], 'commands':[e['command'] for e in self.pending.values()], 'helper':bool(self.child and self.child.poll() is None)}
+            reply = {'generation':self.owner['generation'], 'commands':[e['command'] for e in self.pending.values()], 'helper':bool(self.child and self.child.poll() is None)}
+            if self.closed_by_user == self.owner['token']:
+                reply['userClosed'] = True  # the helper is on its way out; the owner ends this lease
+            return reply
+
+    def user_closed(self):
+        """Helper: the user closed the pop-out from its own X while the owner could not hide it.
+        The helper exits next; watch() then ends the lease and the owner's token answers 410."""
+        with self.lock:
+            if self.owner:
+                self.closed_by_user = self.owner['token']
+            return {'closed': True}
 
     def complete(self, rid, ack):
         self.pending.pop(rid,None)
@@ -682,7 +700,10 @@ class Broker:
         except (OSError,subprocess.TimeoutExpired):
             self.fail(503,'The pop-out pet requires system Python and the GTK runtime')
         if check.returncode:
-            self.fail(503,'Missing native runtime: python-gobject, gtk3, webkit2gtk-4.1, gtk-layer-shell')
+            # Name what the check actually missed (e.g. "Namespace GtkLayerShell not available"), not just the list.
+            lines=[line.strip() for line in (check.stderr or '').splitlines() if line.strip()]
+            detail=(' ('+lines[-1][:160]+')') if lines else ''
+            self.fail(503,'Missing native runtime: python-gobject, gtk3, webkit2gtk-4.1, gtk-layer-shell'+detail)
         return env
 
     def launch(self, data):
@@ -727,6 +748,7 @@ class Broker:
                         elif self.path=='/sprite':
                             with broker.lock: output=broker.sprite_data(payload)
                         elif self.path=='/command': output=broker.command(payload)
+                        elif self.path=='/closed': output=broker.user_closed()
                         else: broker.fail(404,'Unknown helper endpoint')
                         body=json.dumps(output).encode();self.send_response(200)
                     except HTTPException as e:
@@ -765,6 +787,10 @@ class Broker:
     def close(self):
         with self.lock:
             self.closed.set()
+            # The helper exited because the user closed it from its X: remember that for this lease even
+            # when its /closed notification never arrived, so the owner gets 410, not a relaunchable 401.
+            if self.owner and self.child and self.child.poll() == USER_CLOSE_EXIT:
+                self.closed_by_user = self.owner['token']
             self.owner=None;self.state=None;self.pending.clear();self.done.clear();self.view_token=None
             child,self.child=self.child,None
             if child and child.poll() is None:
@@ -842,5 +868,7 @@ def make_router(broker):
         data=await body(request)
         with broker.lock:
             broker.authenticate(data);broker.close()
-        return {'released':True}
+            # A user close recorded before the helper was reaped: the owner must not relaunch it.
+            closed=bool(broker.closed_by_user) and secrets.compare_digest(str(data.get('token','')),broker.closed_by_user)
+        return {'released':True,**({'userClosed':True} if closed else {})}
     return router
