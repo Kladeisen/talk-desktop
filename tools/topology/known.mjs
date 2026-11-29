@@ -43,10 +43,10 @@ export const KNOWN = [
       [t + '/lease-expiry', 'close call mute chat bots reply bot-toggle' + (t === 'remote-viewer' ? ' popout' : '')],
       [t + '/stale-generation', 'call mute chat bots reply bot-toggle' + (t === 'remote-viewer' ? ' popout' : '')],
       [t + '/route-404', t === 'hosted-here' ? 'call mute chat bots reply' : 'call mute chat bots reply bot-toggle'],
-      [t + '/oversize-413', 'call mute chat bots reply popout bot-toggle'],
-      // remote-viewer/runtime-503/popout is not listed: the click gets its own (misleading) panel
-      // reason 'The pop-out needs the updated backend', so it is a `reason`, not a silent drop.
-      [t + '/runtime-503', 'close call mute chat bots reply bot-toggle' + (t === 'hosted-here' ? ' popout' : '')],
+      // popout is not listed for oversize-413 and runtime-503: the palette's Pop out pet runs Restore
+      // pets here (hostWindows), whose panel alert (restoreError) gives the click its reason.
+      [t + '/oversize-413', 'call mute chat bots reply bot-toggle'],
+      [t + '/runtime-503', 'close call mute chat bots reply bot-toggle'],
     ])),
   },
   {
@@ -79,20 +79,13 @@ export const KNOWN = [
     id: 'restore-after-lost-lease',
     todo: 'finding restore-after-lost-lease (t_ab8ab88a): Restore pets after a lost lease, profile switch, reload or remote/hosted error does not bring the pop-out back (inv4) or shows no reason (inv1)',
     cells: {
-      'local/profile-switch-return': 'restore',
-      'hosted-here/oversize-413': 'restore',
-      'hosted-here/runtime-503': 'restore',
       'remote-viewer/backend-restart': 'restore',
       'remote-viewer/renderer-reload': 'restore',
       'remote-viewer/lease-expiry': 'restore',
       'remote-viewer/stale-generation': 'restore',
-      'remote-viewer/route-404': 'restore',
-      'remote-viewer/oversize-413': 'restore',
-      'remote-viewer/runtime-503': 'restore',
       'multi-profile/profile-switch-return': 'restore',
       'multi-profile/backend-restart': 'restore',
       'multi-profile/renderer-reload': 'restore',
-      'multi-profile/lease-expiry': 'restore',
       'multi-profile/stale-generation': 'restore',
     },
   },
