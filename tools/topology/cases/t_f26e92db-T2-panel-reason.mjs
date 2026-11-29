@@ -16,7 +16,9 @@ import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { CAPS, cutPlugin as cut, loaded } from './t_f26e92db-T1-capability-route.mjs'
 
-const COMPONENTS = ['Popover', 'PopoverContent', 'PopoverTrigger', 'Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Switch', 'Button']
+// VoiceCallControls, ConfigForm: the voice section and settings form the cogwheel move (t_7f901b21) put
+// into the panel; leaves here.
+const COMPONENTS = ['Popover', 'PopoverContent', 'PopoverTrigger', 'Select', 'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Switch', 'Button', 'VoiceCallControls', 'ConfigForm']
 
 function panelTree(w) {
   const scope = w.renderer.scope
