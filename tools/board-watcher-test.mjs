@@ -138,8 +138,8 @@ test('c: chat notice text parses to board, id and entered status', () => {
   assert.deepEqual(plain(_kanbanNotice('✖ [b] Kanban t_1 worker crashed (pid gone); dispatcher will retry')), { board: 'b', id: 't_1', status: 'crashed', event: 'crashed' })
   assert.deepEqual(plain(_kanbanNotice('⏱ [b] Kanban t_1 timed out (max_runtime=60s); will retry')), { board: 'b', id: 't_1', status: 'timed_out', event: 'timed_out' })
   assert.equal(_kanbanNotice('hello'), null)
-  assert.equal(_kanbanSpeech('⏸ [b] @worker Kanban t_ab12 blocked: needs input'), 'Kanban card t_ab12 blocked: needs input',
-    'board capture group did not shift the spoken text')
+  assert.equal(_kanbanSpeech('⏸ [b] @worker Kanban t_ab12 blocked: needs input'), 'A Kanban card blocked: needs input',
+    'board capture group did not shift the spoken text, and the card id is not spoken')
 })
 
 const E = (id, kind, payload, at = id) => ({ id, kind, payload: payload || null, created_at: at })
@@ -314,8 +314,8 @@ function liveHarness({ readFails = () => false, boards = ['b'], current = boards
     sliceLine('const _KANBAN_ENTERS'),
     src.slice(src.indexOf('\nconst _KANBAN_LEAVES') + 1, src.indexOf('])\n', src.indexOf('\nconst _KANBAN_LEAVES')) + 3),
     sliceLine('const KANBAN_READ_MS'), sliceLine('const BOARD_WATCH_MS'), sliceLine('const BOARD_WATCH_QUIET'),
-    sliceFn('_kanbanSpeech'), sliceFn('_kanbanNotice'), sliceFn('_kanbanEventStatus'), sliceFn('_kanbanEventOf'), sliceFn('_kanbanNs'),
-    sliceAsync('_kanbanResolve'), sliceFn('_kanbanAnnounce'), sliceFn('_kanbanDeliver'),
+    sliceFn('_kanbanSpeech'), sliceFn('_kanbanCardSpeech'), sliceFn('_kanbanNotice'), sliceFn('_kanbanEventStatus'), sliceFn('_kanbanEventOf'), sliceFn('_kanbanNs'),
+    sliceAsync('_kanbanResolve'), sliceFn('_kanbanAnnounce'), sliceFn('_liveTransport'), sliceFn('_kanbanDeliver'),
     sliceFn('installKanbanAnnouncer'), sliceFn('_kanbanScope'), sliceFn('_kanbanApi'), sliceAsync('_boardWatchPass'),
     sliceFn('_boardSpeech'), sliceFn('_boardTransitions'), sliceFn('installBoardWatcher'),
     'globalThis.start = (dc, reg) => { installKanbanAnnouncer({}, dc, "openai", {}, reg); installBoardWatcher(dc, "openai", { active: true }, reg) }',
@@ -368,7 +368,7 @@ test('c: review regression on 9ed18c2: a delayed chat copy after an unblock is n
   h.unblock(); await h.poll()                       // poll running
   await h.chat('🔄 [b] @worker Kanban t_1 → blocked') // the old copy arrives late
   await h.poll()                                    // poll running again
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: first question'])
+  assert.deepEqual(h.said, ['A Kanban card on project b is blocked: first question'])
 })
 
 test('c: the same late copy before any unblock (board still blocked) is muted too', async () => {
@@ -390,7 +390,7 @@ test('c: a closed channel records nothing, so the notice can be spoken once it i
   assert.deepEqual(h.said, [])
   h.dc.readyState = 'open'
   await h.chat('⏸ [b] @worker Kanban t_1 blocked: q') // redelivered once open
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: q'], 'not muted by the undelivered observations')
+  assert.deepEqual(h.said, ['A Kanban card on project b is blocked: q'], 'not muted by the undelivered observations')
 })
 
 test('c: board read fails for the chat notice: spoken once from the chat text, and the board watcher does not repeat it', async () => {
@@ -398,7 +398,7 @@ test('c: board read fails for the chat notice: spoken once from the chat text, a
   const h = liveHarness({ readFails: () => fail })
   await h.first()
   h.block(); await h.chat('⏸ [b] @worker Kanban t_1 blocked: q1')
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: q1'], 'fallback speaks the chat notice')
+  assert.deepEqual(h.said, ['A Kanban card on project b is blocked: q1'], 'fallback speaks the chat notice')
   fail = false
   await h.poll()                                    // board sees the block, reads its event: adopted
   assert.equal(h.said.length, 1, h.said.join(' | '))
@@ -415,7 +415,7 @@ test('c: review regression on bec6de3: two boards, same card id, event id and ti
   await h.chat('⏸ [beta] @worker Kanban t_1 blocked: qb')
   await h.poll()                                    // board watcher sees both: both muted
   await h.chat('⏸ [alpha] @worker Kanban t_1 blocked: qa') // late copy: muted
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: qa', 'Kanban card t_1 blocked: qb'])
+  assert.deepEqual(h.said, ['A Kanban card on project alpha is blocked: qa', 'A Kanban card on project beta is blocked: qb'])
 })
 
 test('c: two boards, same card, every card read fails -> each board spoken once, board watcher repeats neither', async () => {
@@ -426,7 +426,7 @@ test('c: two boards, same card, every card read fails -> each board spoken once,
   await h.chat('⏸ [beta] @worker Kanban t_1 blocked: qb')
   await h.poll()
   await h.chat('⏸ [beta] @worker Kanban t_1 blocked: qb')
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: qa', 'Kanban card t_1 blocked: qb'])
+  assert.deepEqual(h.said, ['A Kanban card on project alpha is blocked: qa', 'A Kanban card on project beta is blocked: qb'])
 })
 
 test('c: two boards, board watcher first, reads fail -> one per board', async () => {
@@ -447,7 +447,7 @@ test('c: a board-less notice is placed on the current board, not merged with ano
   await h.chat('⏸ [alpha] @worker Kanban t_1 blocked: qa')
   await h.chat('⏸ @worker Kanban t_1 blocked: qb')     // board-less: read on beta
   await h.poll()
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: qa', 'Kanban card t_1 blocked: qb'])
+  assert.deepEqual(h.said, ['A Kanban card on project alpha is blocked: qa', 'A Kanban card on project beta is blocked: qb'])
   assert.ok(h.asked.some(r => r.path === '/api/plugins/kanban/tasks/t_1?board=beta' && r.timeoutMs === 4000), 'board-less read went to the current board')
 })
 
@@ -458,7 +458,7 @@ test('c: board-less notice whose board cannot be read keeps its own namespace (s
   h.block()
   await h.chat('⏸ @worker Kanban t_1 blocked: q')
   await h.chat('⏸ @worker Kanban t_1 blocked: q')       // unknown-board copy: muted
-  assert.deepEqual(h.said, ['Kanban card t_1 blocked: q'])
+  assert.deepEqual(h.said, ['A Kanban card is blocked: q'])
   await h.poll()                                         // board b's own read: not merged, so spoken
   assert.equal(blocks(h).length, 2, h.said.join(' | '))
   await h.poll(); await h.chat('⏸ @worker Kanban t_1 blocked: q')
@@ -480,8 +480,8 @@ test('c: a chat notice stamped with another backend is read and keyed on that ba
 })
 
 test('c: both announcers are given the same per-call registry', () => {
-  for (const [ann, watch] of [['installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken)', 'installBoardWatcher(dc, eng, call, kanbanSpoken)'],
-    ['installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken)', 'installBoardWatcher(channel, eng, call, kanbanSpoken)']]) {
+  for (const [ann, watch] of [['installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken, queue)', 'installBoardWatcher(dc, eng, call, kanbanSpoken, queue)'],
+    ['installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken, queue)', 'installBoardWatcher(channel, eng, call, kanbanSpoken, queue)']]) {
     const i = src.indexOf(ann)
     assert.ok(i !== -1, ann + ' missing')
     const decl = src.lastIndexOf('const kanbanSpoken = new Map()', i)

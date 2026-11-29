@@ -407,10 +407,10 @@ for (const eng of ['codex', 'openai', 'hermes-live']) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
-// Todo until card L2 lands (installLiveUpdates). Each must fail on master.
+// Promoted with card L2 (installLiveUpdates); each failed (todo) before it.
 // ════════════════════════════════════════════════════════════════════════════════════════════
 
-test('wiring: installLiveUpdates(ctx, dc|channel, eng, call, kanbanSpoken) is installed in both call sites', { todo: L2 }, () => {
+test('wiring: installLiveUpdates(ctx, dc|channel, eng, call, kanbanSpoken) is installed in both call sites', () => {
   must(fnStart('installLiveUpdates'), 'function installLiveUpdates(')
   const [webrtc, socket] = callSites()
   assert.match(webrtc, /installLiveUpdates\(ctx, dc, eng, call, kanbanSpoken\)/, 'WebRTC call site')
@@ -418,7 +418,7 @@ test('wiring: installLiveUpdates(ctx, dc|channel, eng, call, kanbanSpoken) is in
 })
 
 for (const site of ['socket', 'webrtc']) {
-  test(`agent turn (${site}): an owner-chat assistant turn not started by voice is spoken once`, { todo: L2 }, async () => {
+  test(`agent turn (${site}): an owner-chat assistant turn not started by voice is spoken once`, async () => {
     const h = env({ site })
     await h.drain()
     await h.chat.turn('I finished the refactor and all tests pass.')
@@ -430,7 +430,7 @@ for (const site of ['socket', 'webrtc']) {
   })
 }
 
-test('agent turn: a reply landing after delegateToChat gave up (240 s) is spoken', { todo: L2 }, async () => {
+test('agent turn: a reply landing after delegateToChat gave up (240 s) is spoken', async () => {
   const h = env()
   await h.drain()
   const out = h.delegateToChat('run the long migration', OWNER, h.ctx)
@@ -441,7 +441,7 @@ test('agent turn: a reply landing after delegateToChat gave up (240 s) is spoken
   assert.equal(texts(h).filter(t => /migration/.test(t)).length, 1, texts(h).join(' | '))
 })
 
-test('noise: heartbeat / loop kinds are dropped even when their text looks like a card notice', { todo: L2 }, async () => {
+test('noise: heartbeat / loop kinds are dropped even when their text looks like a card notice', async () => {
   const h = env({ boards: { b: [card('t_1', 'Deploy script')] } })
   await h.drain()
   h.kanban.move('b', 't_1', 'done')
@@ -451,7 +451,7 @@ test('noise: heartbeat / loop kinds are dropped even when their text looks like 
   assert.deepEqual(texts(h), [], 'master speaks a card-shaped status.update whatever its kind')
 })
 
-test('scrub: an agent turn is spoken without card ids, session ids, hashes, paths, URLs, code or ledgers', { todo: L2 }, async () => {
+test('scrub: an agent turn is spoken without card ids, session ids, hashes, paths, URLs, code or ledgers', async () => {
   const h = env()
   await h.drain()
   await h.chat.turn([
@@ -483,7 +483,7 @@ test('scrub: an agent turn is spoken without card ids, session ids, hashes, path
   assert.match(h.sysRows()[0].text, /gate is green/, 'transcript row keeps the prose')
 })
 
-test('scrub: a Kanban notice is spoken by card title, never by id or hash', { todo: L2 }, async () => {
+test('scrub: a Kanban notice is spoken by card title, never by id or hash', async () => {
   const h = env({ boards: { 'talk-desktop': [card('t_569171a5', 'Small fixes')] }, current: 'talk-desktop' })
   await h.drain()
   h.kanban.move('talk-desktop', 't_569171a5', 'done', { latest_summary: 'Approved d836046. Tests pass.' })
@@ -494,7 +494,7 @@ test('scrub: a Kanban notice is spoken by card title, never by id or hash', { to
   assert.match(texts(h)[0], /Small fixes/)
 })
 
-test('scrub: board-watcher and sub-agent speech is scrubbed too', { todo: L2 }, async () => {
+test('scrub: board-watcher and sub-agent speech is scrubbed too', async () => {
   const h = env({ boards: { b: [card('t_77aa', 'Release notes')] } })
   await h.drain()
   h.kanban.move('b', 't_77aa', 'done', { latest_summary: 'Merged 4f3e2d1c0b into master at ./desktop/plugin.js.' })
@@ -524,7 +524,7 @@ async function capsFlow(turnText) {
   await h.advance(MIN_GAP + QUIET + SLACK)
   return h
 }
-test('caps: one item at most ITEM chars, one delivery at most DELIVERY chars, measured on the sent content', { todo: L2 }, async () => {
+test('caps: one item at most ITEM chars, one delivery at most DELIVERY chars, measured on the sent content', async () => {
   const words = ['alpha', 'bravo', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india']
   // One long comma-run sentence per turn (no full stop), so a "first two sentences" rule cannot shorten it.
   const long = k => 'Update ' + k + ' covers ' + Array.from({ length: 160 }, (_, i) => words[i % words.length] + ' step').join(', ')
@@ -555,7 +555,7 @@ test('caps: one item at most ITEM chars, one delivery at most DELIVERY chars, me
 })
 
 for (const flag of ['spkUser', 'spkBot']) {
-  test(`turn-taking (${flag}): nothing is sent while it is set, and only ${QUIET} ms after it clears`, { todo: L2 }, async () => {
+  test(`turn-taking (${flag}): nothing is sent while it is set, and only ${QUIET} ms after it clears`, async () => {
     const h = env({ boards: { b: [card('t_1', 'Deploy script')] } })
     await h.drain()
     h.bus.set({ [flag]: true })
@@ -579,7 +579,7 @@ for (const flag of ['spkUser', 'spkBot']) {
   })
 }
 
-test('merge: a Kanban notice followed within 10 s by the wake turn is one delivery holding both', { todo: L2 }, async () => {
+test('merge: a Kanban notice followed within 10 s by the wake turn is one delivery holding both', async () => {
   const h = env({ boards: { b: [card('t_1', 'Deploy script')] } })
   await h.drain()
   h.kanban.move('b', 't_1', 'done', { latest_summary: 'Shipped.' })
@@ -592,7 +592,7 @@ test('merge: a Kanban notice followed within 10 s by the wake turn is one delive
   assert.match(texts(h)[0], /Deploy script/)
 })
 
-test('merge: with no wake turn a Kanban item waits LIVE_MERGE_MS, then goes out alone', { todo: L2 }, async () => {
+test('merge: with no wake turn a Kanban item waits LIVE_MERGE_MS, then goes out alone', async () => {
   const h = env({ boards: { b: [card('t_1', 'Deploy script')] } })
   await h.drain()
   h.kanban.move('b', 't_1', 'done')
@@ -604,7 +604,7 @@ test('merge: with no wake turn a Kanban item waits LIVE_MERGE_MS, then goes out 
   assert.match(texts(h)[0], /Deploy script/)
 })
 
-test('merge: while an owner-chat turn is running, Kanban items are held past LIVE_MERGE_MS and join it', { todo: L2 }, async () => {
+test('merge: while an owner-chat turn is running, Kanban items are held past LIVE_MERGE_MS and join it', async () => {
   const h = env({ boards: { b: [card('t_1', 'Deploy script')] } })
   await h.drain()
   h.kanban.move('b', 't_1', 'done')
@@ -620,7 +620,7 @@ test('merge: while an owner-chat turn is running, Kanban items are held past LIV
   assert.match(texts(h)[0], /Deploy script/)
 })
 
-test('filed: three new cards in one poll are one delivery naming all three', { todo: L2 }, async () => {
+test('filed: three new cards in one poll are one delivery naming all three', async () => {
   const h = env({ boards: { b: [card('t_1', 'Existing')] } })
   await h.drain()                                                  // baseline
   for (const [id, title] of [['t_a1', 'Alpha task'], ['t_b2', 'Bravo task'], ['t_c3', 'Charlie task']]) h.kanban.file('b', { id, title })
@@ -630,7 +630,7 @@ test('filed: three new cards in one poll are one delivery naming all three', { t
   assertSpeakable(texts(h)[0])
 })
 
-test('filed: five new cards name at most three titles, then "and 2 more"', { todo: L2 }, async () => {
+test('filed: five new cards name at most three titles, then "and 2 more"', async () => {
   const h = env({ boards: { b: [] } })
   await h.drain()
   for (const [i, title] of ['Alpha task', 'Bravo task', 'Charlie task', 'Delta task', 'Echo task'].entries()) h.kanban.file('b', { id: 't_e' + i, title })
@@ -644,7 +644,7 @@ test('filed: five new cards name at most three titles, then "and 2 more"', { tod
   assert.ok(!t.includes('Grunt chore'))
 })
 
-test('blocked needs_input: the speech asks for the user\'s answer', { todo: L2 }, async () => {
+test('blocked needs_input: the speech asks for the user\'s answer', async () => {
   const h = env({ boards: { b: [card('t_1', 'Pick the Unity version')] } })
   await h.drain()
   h.kanban.move('b', 't_1', 'blocked', { kind: 'needs_input', reason: 'Which Unity version should I target?', latest_summary: 'Which Unity version should I target?' })
@@ -655,7 +655,7 @@ test('blocked needs_input: the speech asks for the user\'s answer', { todo: L2 }
   assert.match(h.sysRows()[0].text, /Pick the Unity version/)
 })
 
-test('rate: a burst of 5 events in 5 s gives at most one delivery per LIVE_MIN_GAP_MS and loses none', { todo: L2 }, async () => {
+test('rate: a burst of 5 events in 5 s gives at most one delivery per LIVE_MIN_GAP_MS and loses none', async () => {
   const h = env()
   await h.drain()
   const words = ['apple', 'banana', 'cherry', 'grape', 'lemon']
@@ -672,7 +672,7 @@ test('rate: a burst of 5 events in 5 s gives at most one delivery per LIVE_MIN_G
 // Expiry on both sides of LIVE_EXPIRY_MS (read from the source): an item held just under it is spoken; one
 // held just over it is dropped while a younger held item (150 s old, so a short fixed expiry fails) goes out.
 const holdFor = async (h, ms) => { for (let left = ms; left > 0; left -= Math.min(left, 60000)) await h.advance(Math.min(left, 60000)) }
-test('expiry: an item held for just under LIVE_EXPIRY_MS is still spoken', { todo: L2 }, async () => {
+test('expiry: an item held for just under LIVE_EXPIRY_MS is still spoken', async () => {
   const h = env()
   await h.drain()
   h.bus.set({ spkUser: true })
@@ -685,7 +685,7 @@ test('expiry: an item held for just under LIVE_EXPIRY_MS is still spoken', { tod
   assert.match(texts(h)[0], /parser/)
 })
 
-test('expiry: an item older than LIVE_EXPIRY_MS is dropped, a younger held one still goes out', { todo: L2 }, async () => {
+test('expiry: an item older than LIVE_EXPIRY_MS is dropped, a younger held one still goes out', async () => {
   const h = env()
   await h.drain()
   h.bus.set({ spkUser: true })
@@ -705,7 +705,7 @@ test('expiry: an item older than LIVE_EXPIRY_MS is dropped, a younger held one s
   assert.match(texts(h)[1], /linker/)
 })
 
-test('sub-agent: a result goes through the queue (held while the user talks)', { todo: L2 }, async () => {
+test('sub-agent: a result goes through the queue (held while the user talks)', async () => {
   const h = env()
   await h.drain()
   h.bus.set({ spkUser: true })
@@ -718,7 +718,7 @@ test('sub-agent: a result goes through the queue (held while the user talks)', {
   assert.match(texts(h)[0], /logs/i)
 })
 
-test('topology: after a backend switch, agent turns are spoken only from the owner\'s connection', { todo: L2 }, async () => {
+test('topology: after a backend switch, agent turns are spoken only from the owner\'s connection', async () => {
   const h = env({ extraBackends: { 'ssh-thinkpad': { boards: {}, current: '' } } })
   await h.drain()
   h.sandbox.host.state.connectionId = atom('ssh-thinkpad')
@@ -732,10 +732,10 @@ test('topology: after a backend switch, agent turns are spoken only from the own
 })
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
-// Existing behaviour on master the harness exposes (new findings, todo until fixed).
+// Findings the harness exposed on master, fixed with card L2.
 // ════════════════════════════════════════════════════════════════════════════════════════════
 
-test('finding F1: a sub-agent result heard while the channel is closed is marked seen and never spoken', { todo: L2 + ' finding F1' }, async () => {
+test('finding F1: a sub-agent result heard while the channel is closed is marked seen and never spoken', async () => {
   // The Kanban announcer records a notice only after delivery succeeded ("a closed channel records nothing");
   // installSubagentAnnouncer adds the id to `seen` before it checks the channel, so a redelivered copy is muted.
   const h = env()
@@ -749,7 +749,7 @@ test('finding F1: a sub-agent result heard while the channel is closed is marked
   assert.equal(h.deliveries().length, 1, 'the result was lost')
 })
 
-test('finding F2: after a backend switch the board watcher speaks the newly active backend\'s cards, not the call owner\'s', { todo: L2 + ' finding F2' }, async () => {
+test('finding F2: after a backend switch the board watcher speaks the newly active backend\'s cards, not the call owner\'s', async () => {
   // installBoardWatcher reads _kanbanScope() (the window's active backend) on every poll, while every chat
   // source is filtered by the owner's connection. Decision for L2 / the lead: follow the owner (asserted here).
   const h = env({ boards: { b: [card('t_1', 'Local card')] }, extraBackends: { 'ssh-thinkpad': { boards: { r: [card('t_r', 'Remote card')] }, current: 'r' } } })

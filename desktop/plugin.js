@@ -155,6 +155,9 @@ function clearTranscript() { transcript = []; _bumpTranscript() }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let _delegating = null
+// Chats (runtime session ids) whose next reply goes back to the voice as delegateToChat's tool output,
+// counted per in-flight delegation; the live-updates queue does not speak those replies a second time.
+const _delegateWaiting = new Map()
 
 // Voice → Chat: send the request to the FOCUSED chat (the real agent replies there,
 // with visible streaming in the window), then return the reply text to read aloud.
@@ -173,6 +176,7 @@ async function delegateToChat(text, owner = liveController?.owner(), ctx = null)
   if (owner && owner.profile !== atomGet(host.state.focusedSessionProfile)) return 'Associated voice owner unavailable.'
   if (!sid) return 'No conversation is open in the window. Tell the user to open the chat where they want to work and repeat the request.'
   _delegating = { text: req, at: Date.now() }
+  _delegateWaiting.set(sid, (_delegateWaiting.get(sid) || 0) + 1)
   pushTranscript('tool', 'working in the chat…')
   let acc = ''
   let settled = false
@@ -238,6 +242,8 @@ async function delegateToChat(text, owner = liveController?.owner(), ctx = null)
     return out ? out.slice(0, 4000) : 'The agent finished without visible text.'
   } finally {
     _delegating = null
+    const waiting = (_delegateWaiting.get(sid) || 1) - 1
+    if (waiting > 0) _delegateWaiting.set(sid, waiting); else _delegateWaiting.delete(sid)
     for (const u of unsubs) { try { u() } catch {} }
   }
 }
@@ -502,12 +508,32 @@ function handleRealtimeEvent(msg, dc, ctx, call) {
 // on the chat session that subscribed to the card. Only that chat's notices are spoken.
 // Notice text: '<glyph> [<board>] @<assignee> Kanban <id> <rest>' (board and assignee optional).
 const _KANBAN_RE = /^\s*(?:\S+\s+)?(?:\[([^\]]*)\]\s+)?(?:@\S+\s+)?Kanban\s+(t_[0-9a-z]+)\s*(.*)$/is
+// Whether a notice is a card notice, and its fallback wording: never the card id (said by title once
+// the card is read, see _kanbanCardSpeech).
 function _kanbanSpeech(text) {
   const m = _KANBAN_RE.exec(String(text || ''))
   if (!m) return ''
-  const id = m[2]
   const rest = String(m[3] || '').replace(/\s+/g, ' ').trim().slice(0, 300)
-  return 'Kanban card ' + id + ' ' + (rest || 'changed state')
+  return 'A Kanban card ' + (rest || 'changed state')
+}
+// A chat notice as speech, by the card's title from the board read (res.task) when there is one.
+// Blocked waiting for input says it needs the user's answer.
+function _kanbanCardSpeech(text, res) {
+  const m = _KANBAN_RE.exec(String(text || ''))
+  if (!m) return ''
+  const n = _kanbanNotice(text), task = res?.task || null
+  const rest = String(m[3] || '').replace(/\s+/g, ' ').trim()
+  const needsInput = /needs?[\s_-]*input|waiting (?:for|on) (?:your )?(?:input|answer)|needs your (?:answer|approval)/i.test(rest) ||
+    task?.kind === 'needs_input' || res?.ev?.payload?.kind === 'needs_input'
+  let detail = rest.replace(/^→\s*\S+/, '').replace(/^(?:done|blocked|gave\s+up|worker\s+crashed|crashed|timed\s+out)\b/i, '').replace(/^[\s:—–-]+/, '')
+  if (needsInput) detail = detail.replace(/^needs?[\s_-]*input\b[\s:—–-]*/i, '')
+  const verb = n.status === 'done' ? 'is done'
+    : n.status === 'blocked' ? (needsInput ? 'is blocked and needs your answer' : /^gave\s+up\b/i.test(rest) ? 'gave up' : 'is blocked')
+    : n.status === 'crashed' ? 'stopped because its worker crashed' : n.status === 'timed_out' ? 'timed out'
+    : n.status ? 'moved to ' + n.status.replace(/_/g, ' ') : 'changed state'
+  const title = String(task?.title || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  const board = String(n.board || (Array.isArray(res?.ns) ? res.ns[2] || '' : '')).trim()
+  return (title ? 'Kanban card "' + title + '"' : 'A Kanban card') + (board ? ' on project ' + board : '') + ' ' + verb + (detail ? ': ' + detail.slice(0, 300) : '')
 }
 // What a chat notice is about, in board terms: { board, id, status } where status is the status the
 // card entered ('done — …' and '→ done' are done, 'blocked…' and 'gave up…' are blocked, '→ x' is x),
@@ -584,8 +610,9 @@ async function _kanbanResolve(fetchApi, scope, board, id, notice) {
     const r = await fetchApi('/tasks/' + encodeURIComponent(id) + '?board=' + encodeURIComponent(slug))
     if (r?.task?.id && r.task.id !== id) throw new Error('another card')
     const ev = _kanbanEventOf(r && r.events, notice)
-    if (!ev && !named) return { ns: _kanbanNs(scope, null), ev: null }
-    return { ns: _kanbanNs(scope, slug), ev }
+    const task = r?.task && typeof r.task === 'object' ? r.task : null
+    if (!ev && !named) return { ns: _kanbanNs(scope, null), ev: null, task }
+    return { ns: _kanbanNs(scope, slug), ev, task }
   } catch { return { ns: _kanbanNs(scope, named || null), ev: null } }
 }
 // Speak (via deliver(), which returns true only when the notice went out) unless the event was
@@ -612,10 +639,10 @@ function _kanbanAnnounce(reg, res, id, status, heardAt, deliver) {
   if (reg) reg.set(key || u, key ? true : heardAt)
   return true
 }
-// Push one background notice into the live call. True only when the channel was open and every send went out.
-function _kanbanDeliver(dc, eng, speech, hint) {
+// One background message on the engine's own channel: context for Codex Live, commentary for Hermes
+// Live, a system item plus a response for the realtime engines. True only when every send went out.
+function _liveTransport(dc, eng, say) {
   if (!dc || dc.readyState !== 'open') return false
-  const say = '[Background notification, not from the user] ' + speech + '. Tell the user this in one or two short natural sentences, in English. ' + hint
   try {
     if (eng === 'hermes-live') _liveSend(dc, 'session.commentary.append', null, say)
     else if (eng === 'codex') dc.send(JSON.stringify({ type: 'session.context.append', content: [{ type: 'input_text', text: say }] }))
@@ -624,20 +651,27 @@ function _kanbanDeliver(dc, eng, speech, hint) {
       dc.send(JSON.stringify({ type: 'response.create' }))
     }
   } catch { return false }
+  return true
+}
+// Push one background notice into the live call at once (no live-updates queue).
+function _kanbanDeliver(dc, eng, speech, hint) {
+  if (!_liveTransport(dc, eng, '[Background notification, not from the user] ' + speech + '. Tell the user this in one or two short natural sentences, in English. ' + hint)) return false
   pushTranscript('sys', speech)
   return true
 }
 const KANBAN_READ_MS = 4000 // a chat notice waits at most this long for its card read before falling back
-function installKanbanAnnouncer(ctx, dc, eng, owner, spoken) {
+// updates: the call's live-updates queue (installLiveUpdates); without it a notice goes out at once.
+function installKanbanAnnouncer(ctx, dc, eng, owner, spoken, updates = null) {
   const on = eventTap(ctx)
   if (!on) return () => {}
   let stopped = false
   const off = on('status.update', ev => {
     try {
       const p = (ev && ev.payload) || ev || {}
+      // Heartbeat and loop updates are noise, whatever their text looks like.
+      if (['heartbeat', 'loop'].includes(String(p.kind || ev?.kind || ''))) return
       const text = String(p.text || ev?.text || '')
-      const speech = _kanbanSpeech(text)
-      if (!speech || !ownedByCall(ev, owner)) return
+      if (!_kanbanSpeech(text) || !ownedByCall(ev, owner)) return
       // Closed channel: nothing is recorded, so a later copy of this notice can still be spoken.
       if (!dc || dc.readyState !== 'open') return
       // The card is read on the backend the notice came from (its stamped connection and profile),
@@ -646,8 +680,9 @@ function installKanbanAnnouncer(ctx, dc, eng, owner, spoken) {
       const scope = ev?.connectionId ? { connectionId: String(ev.connectionId), profile: petProfileKey(ev.profile) } : _kanbanScope()
       _kanbanResolve(path => _kanbanApi(path, scope, KANBAN_READ_MS), scope, n.board, n.id, n).then(res => {
         if (stopped) return
+        const speech = _kanbanCardSpeech(text, res)
         _kanbanAnnounce(spoken, res, n.id, n.status, heardAt,
-          () => _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their approval or answer.'))
+          () => updates ? updates.add('kanban', speech) : _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their approval or answer.'))
       }).catch(() => {})
     } catch {}
   })
@@ -677,7 +712,7 @@ function _kanbanApi(path, scope, timeoutMs = 8000) {
 // One poll: list boards, then read them all at once; each board is diffed and spoken as soon as
 // it arrives, so a slow or failing board delays only itself. `seen` is keyed by scope + slug so
 // a backend switch mid-call baselines the other gateway's boards instead of diffing across them.
-async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken) {
+async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken, onFiled = null) {
   const r = await fetchApi('/boards')
   const slugs = [...new Set(((r && r.boards) || []).map(b => b && b.slug).filter(Boolean))]
   return Promise.allSettled(slugs.map(async slug => {
@@ -685,9 +720,10 @@ async function _boardWatchPass(fetchApi, scopeKey, seen, onSpoken) {
     const tasks = [].concat(...(((board && board.columns) || []).map(c => c.tasks || [])))
     const key = scopeKey + '\u0000' + slug
     const prev = seen.has(key) ? seen.get(key) : null
-    const { next, spoken } = _boardTransitions(prev, tasks)
+    const { next, spoken, filed } = _boardTransitions(prev, tasks)
     seen.set(key, next)
     for (const t of spoken) onSpoken(slug, t)
+    if (onFiled && filed.length) onFiled(slug, filed)
   }))
 }
 function _boardSpeech(board, t) {
@@ -701,20 +737,33 @@ function _boardSpeech(board, t) {
 function _boardTransitions(prev, tasks) {
   // prev: Map(id -> status) from the last read, or null for a board seen for the first time.
   // moved: every card whose status changed (spoken ones included, quiet ones too).
-  const next = new Map(), spoken = [], moved = []
+  // filed: cards that appeared since the last read (not the grunt's).
+  const next = new Map(), spoken = [], moved = [], filed = []
   for (const t of tasks || []) {
     if (!t || !t.id) continue
     next.set(t.id, t.status)
     if (!prev) continue
+    if (!prev.has(t.id) && !BOARD_WATCH_QUIET.has(String(t.assignee || ''))) filed.push(t)
     if (prev.get(t.id) === t.status) continue
     moved.push(t)
     if (BOARD_WATCH_QUIET.has(String(t.assignee || ''))) continue
     if (t.status === 'done' || t.status === 'blocked') spoken.push(t)
   }
-  return { next, spoken, moved }
+  return { next, spoken, moved, filed }
 }
-function installBoardWatcher(dc, eng, call, spoken) {
+// New cards on one board in one poll, as one line: at most three titles, then "and N more".
+function _boardFiledSpeech(board, tasks) {
+  const titles = tasks.map(t => String(t?.title || '').replace(/\s+/g, ' ').trim().slice(0, 80)).filter(Boolean)
+  if (!titles.length) return ''
+  const named = titles.slice(0, 3), more = titles.length - named.length
+  const list = more ? named.join(', ') + ' and ' + more + ' more' : named.length > 1 ? named.slice(0, -1).join(', ') + ' and ' + named.at(-1) : named[0]
+  return (titles.length === 1 ? 'New Kanban card' : titles.length + ' new Kanban cards') + ' on project ' + board + ': ' + list
+}
+// updates: the call's live-updates queue; it also hears new cards. Boards are read on the call
+// owner's backend (its chat's connection), not whichever backend the window shows now.
+function installBoardWatcher(dc, eng, call, spoken, updates = null) {
   const seen = new Map()
+  const scopeNow = () => call?.owner?.connection ? { connectionId: String(call.owner.connection), profile: petProfileKey(call.owner.profile) } : _kanbanScope()
   let stopped = false, timer = null
   const live = () => !stopped && !!dc && dc.readyState === 'open' && !(call && !call.active)
   // A done/blocked move: read the card for its event identity, then speak it unless the chat
@@ -727,14 +776,15 @@ function installBoardWatcher(dc, eng, call, spoken) {
     const heardAt = Date.now() / 1000
     _kanbanResolve(fetchApi, scope, slug, t.id, { status: t.status, event: '' }).then(res => {
       _kanbanAnnounce(spoken, res, t.id, t.status, heardAt,
-        () => live() && _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their answer.'))
+        () => live() && (updates ? updates.add('board', speech) : _kanbanDeliver(dc, eng, speech, 'If it is blocked waiting for input, say it needs their answer.')))
     }).catch(() => {})
   }
   const tick = async () => {
     if (stopped || (call && !call.active)) return
     try {
-      const scope = _kanbanScope(), fetchApi = path => _kanbanApi(path, scope)
-      await _boardWatchPass(fetchApi, scope.connectionId + '\u0000' + scope.profile, seen, (slug, t) => speak(fetchApi, scope, slug, t))
+      const scope = scopeNow(), fetchApi = path => _kanbanApi(path, scope)
+      await _boardWatchPass(fetchApi, scope.connectionId + '\u0000' + scope.profile, seen, (slug, t) => speak(fetchApi, scope, slug, t),
+        updates ? (slug, tasks) => { if (live()) updates.add('filed', _boardFiledSpeech(slug, tasks)) } : null)
     } catch {}
     if (!stopped) timer = setTimeout(tick, BOARD_WATCH_MS)
   }
@@ -755,7 +805,7 @@ function ownedByCall(ev, owner) {
 // The voice model never sees delegate results on its own, so it guessed "still
 // waiting". On subagent.complete we append the result as context and ask it to
 // tell the user right away. Only the call owner's results; deduped per subagent id.
-function installSubagentAnnouncer(ctx, dc, eng, owner) {
+function installSubagentAnnouncer(ctx, dc, eng, owner, updates = null) {
   const on = eventTap(ctx)
   if (!on) return () => {}
   const seen = new Set()
@@ -765,11 +815,17 @@ function installSubagentAnnouncer(ctx, dc, eng, owner) {
       const p = (ev && ev.payload) || ev || {}
       const id = String(p.subagent_id || p.id || p.goal || '')
       if (!id || seen.has(id)) return
-      seen.add(id)
-      if (!dc || dc.readyState !== 'open') return
       const status = String(p.status || 'completed')
       const goal = String(p.goal || 'a background task').replace(/\s+/g, ' ').slice(0, 160)
       const result = String(p.summary || p.error || p.preview || '').replace(/\s+/g, ' ').trim().slice(0, 1200)
+      // Queued: held until the user and the bot are quiet. Marked seen only once it is queued or sent,
+      // so a copy heard while the channel was closed is not muted.
+      if (updates) {
+        if (updates.add('subagent', 'The background sub-agent for "' + goal + '" ' + (status === 'completed' ? 'finished' : status) + (result ? ': ' + result : '.'))) seen.add(id)
+        return
+      }
+      if (!dc || dc.readyState !== 'open') return
+      seen.add(id)
       pushTranscript('sys', `Sub-agent ${status}: ${goal}`)
       const say = '[Background notification, not from the user] The background sub-agent for "' + goal + '" has ' +
         (status === 'completed' ? 'finished' : status) + '. Result: ' + (result || '(no summary)') +
@@ -784,6 +840,124 @@ function installSubagentAnnouncer(ctx, dc, eng, owner) {
     } catch {}
   })
   return () => { try { off && off() } catch {} }
+}
+
+// ── Live updates: one queue per call for everything the linked chat does ─────────────────────
+// Agent turns in the call owner's chat (except a reply that goes back as delegateToChat's tool
+// output), its Kanban notices, the board watcher and sub-agent results all wait here, scrubbed for
+// speech, and go out as one background message when nobody is talking: never cutting in, at most one
+// delivery per LIVE_MIN_GAP_MS, nothing after hang-up. A Kanban item waits up to LIVE_MERGE_MS for the
+// wake turn core runs after a Kanban notice (and as long as an owner turn is running), so the user
+// hears the turn and the card lines as one update.
+const LIVE_QUIET_MS = 1500
+const LIVE_MERGE_MS = 10000
+const LIVE_MIN_GAP_MS = 20000
+const LIVE_EXPIRY_MS = 10 * 60_000
+const LIVE_ITEM_CHARS = 600
+const LIVE_DELIVERY_CHARS = 1200
+const LIVE_TICK_MS = 250
+const LIVE_TURN_IDLE_MS = 120000 // an owner turn silent this long no longer holds Kanban items
+const LIVE_CAPTION_MS = 3500     // an open caption this recent counts as speech (engines without speech flags)
+const LIVE_PROMPT_HEAD = '[Background update from the linked chat, not from the user] '
+const LIVE_PROMPT_TAIL = ' Tell the user in one or two short natural sentences, in English. Do not read identifiers, hashes, paths or lists aloud.'
+const _LIVE_KANBAN_KINDS = new Set(['kanban', 'board', 'filed'])
+const _liveClip = (text, max) => text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text
+// Text fit to be read aloud: markdown, code blocks, tables and list ledgers out (the list stays only
+// when there is no prose), then card ids, session ids, hex runs, paths and URLs; the first two
+// sentences of what is left.
+function _speakable(text) {
+  const prose = [], listed = []
+  for (const raw of String(text || '').replace(/```[\s\S]*?(?:```|$)/g, '\n').split('\n')) {
+    const line = raw.trim()
+    if (/^\|/.test(line) || (/^[\s|:-]+$/.test(line) && line.includes('-'))) continue
+    if (/^(?:[-*+•]|\d+[.)])\s+/.test(line)) { listed.push(line.replace(/^(?:[-*+•]|\d+[.)])\s+/, '')); continue }
+    prose.push(line)
+  }
+  let s = _plainForVoice(prose.join('\n').trim() || listed.join('. '))
+  s = s.replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, ' ')
+    .replace(/(^|[\s("'`])(?:~|\.{1,2})?\/[^\s"'`)]*/g, '$1')
+    .replace(/\b[A-Za-z]:\\\S*/g, ' ')
+    .replace(/[\w.~-]+(?:\/[\w.~-]+)+\/?/g, ' ')
+    .replace(/\bt_[0-9a-z]+\b/gi, ' ')
+    .replace(/\b(?:local|sess|session|run|req)[-_][0-9a-z_-]{6,}/gi, ' ')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{8,}\b/gi, ' ')
+    .replace(/\b[0-9a-fA-F]{7,}\b/g, ' ')
+    .replace(/[`|]/g, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').replace(/([.,;:!?])(?:\s*[.,;:])+/g, '$1').trim()
+  // A sentence left with nothing but filler once its references are gone ("See and for details.") goes too.
+  const filler = /^(?:see|and|or|for|more|details?|the|at|in|on|of|to|also|refer|here|there|it|its|this|that|file|link|commit|session)$/i
+  const sentences = s.split(/(?<=[.!?])\s+(?=["'(A-Z0-9])/).filter(x => !x.split(/[^A-Za-z0-9]+/).filter(Boolean).every(w => filler.test(w)))
+  return sentences.slice(0, 2).join(' ').trim()
+}
+// Someone is talking or the bot is answering. spkUser / spkBot come from the engines that report
+// speech (OpenAI realtime, Grok, Gemini); Codex Live and Hermes Live only stream captions, so an open,
+// recent caption row counts as speech too.
+function _liveBusy() {
+  if (bus.spkUser || bus.spkBot) return true
+  const now = Date.now()
+  for (let i = transcript.length - 1; i >= Math.max(0, transcript.length - 4); i--) {
+    const it = transcript[i]
+    if (it && (it.role === 'user' || it.role === 'bot') && !it.done && now - (it.at || 0) < LIVE_CAPTION_MS) return true
+  }
+  return false
+}
+// Returns its release function; release.add(kind, text) queues an item ('agent', 'subagent', or the
+// Kanban kinds 'kanban', 'board', 'filed') and says whether it was queued.
+function installLiveUpdates(ctx, dc, eng, call, kanbanSpoken) {
+  const owner = call?.owner || null
+  const items = []
+  let stopped = false, timer = null, lastBusy = -Infinity, lastDelivery = -Infinity, turnAt = 0, wasBusy = false
+  const ended = () => stopped || !!(call && !call.active)
+  // Quiet is measured from the moment the last speech ended.
+  const watch = () => { const busy = _liveBusy(); if (busy || wasBusy) lastBusy = Date.now(); wasBusy = busy; return busy }
+  const add = (kind, text) => {
+    if (ended()) return false
+    const clean = _liveClip(_speakable(text), LIVE_ITEM_CHARS)
+    if (!clean) return false
+    items.push({ kind, text: clean, at: Date.now() })
+    if (!timer) timer = setInterval(tick, LIVE_TICK_MS)
+    return true
+  }
+  const tick = () => {
+    if (ended()) { release(); return }
+    const busy = watch(), now = Date.now()
+    for (let i = items.length - 1; i >= 0; i--) if (now - items[i].at > LIVE_EXPIRY_MS) items.splice(i, 1)
+    if (!items.length) { clearInterval(timer); timer = null; return }
+    if (busy || !dc || dc.readyState !== 'open' || now - lastBusy < LIVE_QUIET_MS || now - lastDelivery < LIVE_MIN_GAP_MS) return
+    const turnRunning = turnAt > 0 && now - turnAt < LIVE_TURN_IDLE_MS
+    const agent = items.some(it => it.kind === 'agent')  // the owner chat's turn: Kanban items join it
+    const batch = items.filter(it => !_LIVE_KANBAN_KINDS.has(it.kind) || (!turnRunning && (agent || now - it.at >= LIVE_MERGE_MS)))
+    if (!batch.length) return
+    const content = _liveClip(batch.map(it => it.text).join(' — '), LIVE_DELIVERY_CHARS)
+    if (!_liveTransport(dc, eng, LIVE_PROMPT_HEAD + content + LIVE_PROMPT_TAIL)) return
+    lastDelivery = now
+    for (const it of batch) items.splice(items.indexOf(it), 1)
+    pushTranscript('sys', content)
+  }
+  const offs = []
+  const on = eventTap(ctx)
+  if (on) {
+    const mine = ev => ownedByCall(ev, owner)
+    offs.push(on('message.start', ev => { if (mine(ev)) turnAt = Date.now() }))
+    offs.push(on('message.delta', ev => { if (mine(ev)) turnAt = Date.now() }))
+    offs.push(on('message.complete', ev => {
+      if (!mine(ev)) return
+      turnAt = 0
+      if (_delegateWaiting.get(String(ev?.session_id || ''))) return  // goes back as the voice tool's output
+      const p = ev?.payload || {}
+      const text = ev?.text ?? ev?.display ?? p.text ?? p.display ?? ''
+      if (String(text).trim()) add('agent', String(text))
+    }))
+  }
+  window.addEventListener('talk-desktop:state', watch)
+  const release = () => {
+    stopped = true; clearInterval(timer); timer = null; items.length = 0
+    for (const off of offs.splice(0)) { try { off && off() } catch {} }
+    window.removeEventListener('talk-desktop:state', watch)
+  }
+  release.add = add
+  return release
 }
 
 // ── Animation loop: budgeted (SDK) with rAF fallback ───────────────────────
@@ -970,10 +1144,12 @@ async function openLive(ctx, { profile, voice, micId, outId, engine, log }, call
 
   // Kanban notices (blocked / completed / crashed …) arrive as status.update events on
   // the chat session, outside any voice-initiated turn. Read them aloud while live.
-  const kanbanSpoken = new Map() // spoken Kanban events (by card event identity), shared by both announcers
-  hold(installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken))
-  hold(installBoardWatcher(dc, eng, call, kanbanSpoken))
-  hold(installSubagentAnnouncer(ctx, dc, eng, call.owner))
+  // Live updates: every source below queues into this call's one update queue (turn-taking, merge, scrub).
+  const kanbanSpoken = new Map() // spoken Kanban events (card event identity), shared by all sources
+  const queue = installLiveUpdates(ctx, dc, eng, call, kanbanSpoken); hold(queue)
+  hold(installKanbanAnnouncer(ctx, dc, eng, call.owner, kanbanSpoken, queue))
+  hold(installBoardWatcher(dc, eng, call, kanbanSpoken, queue))
+  hold(installSubagentAnnouncer(ctx, dc, eng, call.owner, queue))
 
   let audioEl = null
   hold(() => audioEl && audioEl.pause())
@@ -1541,10 +1717,12 @@ async function openSocketLive(ctx, { profile, voice, micId, outId, engine, log }
   playChime('connect')
   log('live')
 
-  const kanbanSpoken = new Map() // spoken Kanban events (by card event identity), shared by both announcers
-  hold(installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken))
-  hold(installBoardWatcher(channel, eng, call, kanbanSpoken))
-  hold(installSubagentAnnouncer(ctx, channel, eng, call.owner))
+  // Live updates: every source below queues into this call's one update queue (turn-taking, merge, scrub).
+  const kanbanSpoken = new Map() // spoken Kanban events (card event identity), shared by all sources
+  const queue = installLiveUpdates(ctx, channel, eng, call, kanbanSpoken); hold(queue)
+  hold(installKanbanAnnouncer(ctx, channel, eng, call.owner, kanbanSpoken, queue))
+  hold(installBoardWatcher(channel, eng, call, kanbanSpoken, queue))
+  hold(installSubagentAnnouncer(ctx, channel, eng, call.owner, queue))
   hold(() => {
     const durMs = connectedAt ? Date.now() - connectedAt : 0
     if (durMs > 4000) ctx.rest('/voice/usage/report', { method: 'POST', body: { durationMs: Math.round(durMs), audioMs: Math.round(liveAudioMs || 0) }, timeoutMs: 8000 }).catch(() => {})
