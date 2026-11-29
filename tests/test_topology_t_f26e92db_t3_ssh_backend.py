@@ -90,6 +90,7 @@ def backend(tmp_path, monkeypatch):
     for name in [key for key in os.environ if key.startswith('SSH_')]:
         monkeypatch.delenv(name)
     monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
+    monkeypatch.delenv('TALK_DESKTOP_SSH_DESKTOP_WINDOWS', raising=False)
     xdg = tmp_path / 'xdg'
     xdg.mkdir()
     monkeypatch.setenv('XDG_RUNTIME_DIR', str(xdg))
