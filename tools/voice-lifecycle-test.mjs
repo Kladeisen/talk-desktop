@@ -729,7 +729,7 @@ for (const [label, engine] of engines) {
 
 // #6: a Start that cannot run says why, once, and opens nothing.
 const NO_CHAT = 'Open a chat first — voice talks to a chat'
-const OTHER_CHAT = "Voice is linked to another chat — press the pet's chat button to link this one"
+const OTHER_CHAT = "Voice is linked to another chat — use Link this chat in 🐾 Pets & voice to switch"
 test('Start with no chat to talk to (fresh draft) says "Open a chat first" once and opens no mic', async () => {
   const h = setup()
   h.focus('', '')

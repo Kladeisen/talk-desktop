@@ -218,6 +218,8 @@ The desktop app discovers the desktop half from the plugin folder
 1. The mic button appears in the composer (next to the `+` row). Click to start a call.
 2. Open **🐾 Pets & voice** in the status bar for settings: **Pets → Bot pets → Voice → Audio → Account**.
 3. If this is a fresh machine: sign in to Codex first (`codex login`) or use the in-panel session flow.
+4. Voice talks to the pet's **linked chat**. The pet's chat button opens it (its first use links the chat
+   you are in); **Link this chat** in the panel's Voice section switches it while no call or reply is in flight.
 
 ## Discord (default profile)
 

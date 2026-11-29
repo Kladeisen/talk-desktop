@@ -135,6 +135,30 @@ test('every former gear item appears exactly once in the Pets & voice panel, in 
   } finally { await h.cleanup() }
 })
 
+test('the Voice section names the linked chat and Link this chat links the focused one', async () => {
+  const h = await setup()
+  try {
+    await h.open()
+    const pop = h.popover()
+    const link = () => h.texts(pop, 'Link this chat')[0]?.parentElement
+    assert.equal(h.texts(pop, 'No linked chat').length, 1)
+    assert.equal(link().disabled, true, 'nothing focused: nothing to link')
+    const explainer = h.texts(pop, "Voice talks to the pet's linked chat. The pet's chat button opens it; use Link this chat to switch.")
+    assert.equal(explainer.length, 1)
+    assert.ok(explainer[0].compareDocumentPosition(link()) & h.w.Node.DOCUMENT_POSITION_FOLLOWING, 'the row follows the explainer')
+    await h.flush(() => h.run("host.state.focusedSessionOwner.set({ connectionId: 'local', profile: 'default' }); host.state.focusedSessionProfile.set('default'); host.state.focusedStoredSessionId.set('stored-A'); host.state.focusedSessionId.set('chat-A')"), 20)
+    assert.equal(link().disabled, false)
+    await h.flush(() => link().click(), 20)
+    assert.equal(h.texts(pop, 'Linked chat: stored-A · default').length, 1)
+    assert.equal(link().disabled, true, 'already linked')
+    // A call in flight keeps the link: another focused chat cannot be linked until it ends.
+    await h.flush(() => h.run("host.state.focusedStoredSessionId.set('stored-B'); host.state.focusedSessionId.set('chat-B'); bus.set({ live: true, stage: 'connected' })"), 20)
+    assert.equal(link().disabled, true, 'call in flight')
+    await h.flush(() => h.run("bus.set({ live: false, stage: 'idle' })"), 20)
+    assert.equal(link().disabled, false)
+  } finally { await h.cleanup() }
+})
+
 test('settings keep their keys; Ask stays disabled while Work is off', async () => {
   const h = await setup()
   try {

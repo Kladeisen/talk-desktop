@@ -2263,8 +2263,30 @@ function VoiceCallControls({ ctx }) {
       info && jsx('div', { 'data-talk-voice-host': '', style: { fontSize: 10.5, fontWeight: 600, color: info.error ? '#dc2626' : '#3b82f6' }, children: info.error ? 'no host' : 'connected' })
     ] }),
     jsx(Button, { disabled: connecting, onClick: () => toggleLiveCall(setBusy), style: { width: '100%', marginBottom: 8 }, children: label }),
-    // The call speaks as the pet's linked chat; the pet's chat button links the chat in front of you.
-    jsx('div', { style: { fontSize: 11.5, lineHeight: 1.3, marginBottom: 10 }, children: "Voice talks to the pet's linked chat. Press the pet's chat button to link the chat you're in." })
+    // The call speaks as the pet's linked chat; the pet's chat button opens it, Link this chat switches it.
+    jsx('div', { style: { fontSize: 11.5, lineHeight: 1.3, marginBottom: 6 }, children: "Voice talks to the pet's linked chat. The pet's chat button opens it; use Link this chat to switch." }),
+    jsx(LinkedChatRow, {})
+  ] })
+}
+
+// Linked chat + explicit relink (the controller's in-app-only linkChat action).
+function LinkedChatRow() {
+  const read = () => liveController?.linkInfo?.() || { linked: null, blocked: 'Voice unavailable' }
+  const [info, setInfo] = useState(read)
+  useEffect(() => {
+    const refresh = () => setInfo(read())
+    const events = ['talk-desktop:pet-chat', 'talk-desktop:state']
+    events.forEach(name => window.addEventListener(name, refresh))
+    const offFocus = [host.state.focusedSessionId, host.state.focusedStoredSessionId, host.state.busyBySession].map(atom => atom?.listen?.(refresh))
+    refresh()
+    return () => { events.forEach(name => window.removeEventListener(name, refresh)); offFocus.forEach(off => off?.()) }
+  }, [])
+  const text = info.linked ? 'Linked chat: ' + info.linked.storedId + ' · ' + info.linked.profile : 'No linked chat'
+  return jsxs('div', { 'data-talk-linked-chat': '', style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }, children: [
+    jsx('div', { title: text, style: { flex: 1, minWidth: 0, fontSize: 11, opacity: 0.8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: text }),
+    jsx(Button, { 'data-talk-link-chat': '', size: 'sm', variant: 'outline', disabled: !!info.blocked, title: info.blocked || 'Link the chat in front of you to the pet and to voice',
+      onClick: () => { void liveController?.action({ action: 'linkChat' }).catch(error => host.notify?.({ kind: 'error', message: String(error?.message || 'Could not link this chat').slice(0, 120) })) },
+      children: 'Link this chat' })
   ] })
 }
 
@@ -2840,7 +2862,7 @@ function PetLiveBadge() {
     const alphaTimer = setInterval(() => { if (!document.hidden && badge.isConnected) layout() }, 320)
     const controls = [badge, companions[0].button, chat, companions[1].button], pending = new Set()
     sync = () => {
-      const snapshot = { ...liveController.snapshot(), owner: petChat }
+      const snapshot = { ...liveController.snapshot(), owner: liveController.linkInfo().linked }
       badge.dataset.voiceError = bus.err || ''
       petButtons(snapshot).forEach((control, i) => petPaintButton(controls[i], control, snapshot, pending.has(control.action)))
       layout()
@@ -3014,11 +3036,16 @@ function petPaintButton(button, control, state, pending = false) {
     button.dataset.voiceState = live ? (state.muted ? 'muted' : 'live') : connecting ? 'connecting' : 'disconnected'
     button.title = 'Live Voice — ' + button.dataset.voiceState + (button.dataset.voiceError ? ' (' + button.dataset.voiceError + ')' : '') + (control.action === 'stop' ? ' — click to hang up' : control.disabled ? ' — select an available chat' : ' — click to talk')
   }
-  if (control.action === 'chat') button.title = state?.owner ? state.owner.storedId + ' · ' + state.owner.profile + ' — ' + (state.status || 'Idle') : state?.capabilities?.includes('chat') ? 'Open selected chat' : 'No associated chat yet'
+  if (control.action === 'chat') button.title = petChatTitle(state)
   if (button.dataset.actionError) button.title += ' — ' + button.dataset.actionError
   button.setAttribute('aria-label', button.title); button.setAttribute('aria-busy', String(pending || connecting))
   if (control.action === 'bots') button.setAttribute('aria-pressed', String(!!state?.botsEnabled))
   if (control.feedback === 'mute') button.setAttribute('aria-pressed', String(!!state?.muted))
+}
+// The chat button opens the linked chat (state.owner is sent only while one is linked); with nothing
+// linked, its first use links the chat in front of the user.
+function petChatTitle(state) {
+  return state?.owner ? 'Open linked chat: ' + state.owner.storedId + ' · ' + state.owner.profile : state?.capabilities?.includes('chat') ? 'Link and open the selected chat' : 'No associated chat yet'
 }
 const petReplyHint = 'Reply to Hermes…'
 // One wording for both pets when Hermes is blocked on the user (approval / clarify / sudo).
@@ -3303,7 +3330,7 @@ function voiceErrorMessage(error) {
   if (/^MIC:/.test(text)) return "Can't open the microphone — check permission or pick another mic"
   if (/^CALL_DROPPED$/.test(text)) return 'Call dropped — check the connection and call again'
   if (/^NO_CHAT$/.test(text)) return 'Open a chat first — voice talks to a chat'
-  if (/^OTHER_CHAT$/.test(text)) return "Voice is linked to another chat — press the pet's chat button to link this one"
+  if (/^OTHER_CHAT$/.test(text)) return "Voice is linked to another chat — use Link this chat in 🐾 Pets & voice to switch"
   if (/codex was not found/i.test(text)) return 'Codex CLI not found — install it or switch the voice engine'
   if (/LIVE_QUOTA_REACHED|usage limit|insufficient_quota/i.test(text)) return 'Voice limit reached — wait for the reset or switch the voice engine'
   // Hermes Live (/hermeslive/session) answers with a code, never the vendor body.
@@ -3342,6 +3369,16 @@ function createLiveController(ctx) {
     const focused = focusedTarget()
     return valid(focused) && foreground(focused)
   }
+  // First use: nothing linked yet and a valid chat is in front of the user.
+  const firstLink = () => { const focused = focusedTarget(); return !valid(petChat) && valid(focused) && foreground(focused) }
+  // Why Link this chat is unavailable right now ('' = it can link the focused chat).
+  const linkBlocked = () => {
+    const focused = focusedTarget()
+    if (valid(petChat) && focused.runtimeId === petChat.runtimeId) return 'This chat is already linked'
+    if (!canRetarget()) return valid(focused) && foreground(focused) ? 'A call or reply is in flight' : 'Open a chat first'
+    return ''
+  }
+  const linkInfo = () => ({ linked: valid(petChat) ? { storedId: petChat.storedId, profile: petChat.profile } : null, blocked: linkBlocked() })
   // Stop also cancels a call that is still connecting: its token releases what it holds now.
   const stop = () => {
     const ending = call, live = handle
@@ -3413,10 +3450,18 @@ function createLiveController(ctx) {
       start,
       stop,
       setMuted: () => { if (!handle || typeof command.muted !== 'boolean') throw new Error('Voice unavailable'); handle.setMuted(command.muted) },
+      // Opens the pet's linked chat and never relinks it. Only the first use, with nothing linked
+      // yet, links the chat in front of the user. Switching is the panel's explicit Link this chat.
       chat: () => {
-        if (canRetarget() && focusedTarget().runtimeId !== petChat?.runtimeId) associatePetChat(focusedTarget().runtimeId, '')
+        if (!valid(petChat) && firstLink()) associatePetChat(focusedTarget().runtimeId, '')
         if (!valid(petChat)) throw new Error('Chat unavailable')
         const owner = { ...petChat }; return host.openSession(owner.storedId, petSessionOptions(owner))
+      },
+      // In-app panel only (never a pop-out capability): link the focused chat instead.
+      linkChat: () => {
+        const why = linkBlocked()
+        if (why) throw new Error(why)
+        associatePetChat(focusedTarget().runtimeId, '')
       },
       bots: async () => { botTracker?.setEnabled(!botTracker.enabled()); await petCompanion.syncBots?.() },
       hidePet: () => petCompanion.hide?.(),
@@ -3437,7 +3482,7 @@ function createLiveController(ctx) {
     // Omitted (not null) when nothing waits, so an older broker only rejects it while a wait is open.
     ...(attentionSummary(petOwnsAttention) ? { attention: attentionSummary(petOwnsAttention) } : {}),
     bands: (bus.spkBot ? bus.remBands : bus.bands).slice(0, 6),
-    capabilities: [ ...(valid(startTarget()) && foreground(startTarget()) && !inflight && !handle ? ['start'] : []), ...(starting() || handle ? ['stop'] : []), ...(bus.live ? ['setMuted'] : []), ...(valid(petChat) || canRetarget() ? ['chat'] : []), 'bots', ...(replyTarget() ? ['reply'] : []) ]
+    capabilities: [ ...(valid(startTarget()) && foreground(startTarget()) && !inflight && !handle ? ['start'] : []), ...(starting() || handle ? ['stop'] : []), ...(bus.live ? ['setMuted'] : []), ...(valid(petChat) || firstLink() ? ['chat'] : []), 'bots', ...(replyTarget() ? ['reply'] : []) ]
   })
   const subscribers = new Set()
   let publishTimer = null
@@ -3449,7 +3494,7 @@ function createLiveController(ctx) {
   const offConnection = host.state.connectionId?.listen?.(changedRoute)
   const offBackendProfile = host.state.profile?.listen?.(changedRoute)
   const offFocus = [host.state.focusedSessionId, host.state.focusedStoredSessionId, host.state.focusedSessionOwner].map(atom => atom?.listen?.(notify))
-  const controller = { registered: false, action, snapshot, startTarget, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn) }, owner: () => voiceOwner, dispose: () => {
+  const controller = { registered: false, action, snapshot, startTarget, linkInfo, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn) }, owner: () => voiceOwner, dispose: () => {
     disposed = true; stop(); offProfile?.(); offConnection?.(); offBackendProfile?.(); subscribers.clear(); clearTimeout(publishTimer)
     offFocus.forEach(off => off?.())
     window.removeEventListener('talk-desktop:state', publish); window.removeEventListener('talk-desktop:pet-chat', publish)
@@ -3473,6 +3518,8 @@ function installCompanionTransport(ctx, controller) {
     const state = controller.snapshot()
     const target = controller.owner() || petChat || controller.startTarget()
     const exact = target?.connection === route.connection && target?.profile === route.profile
+    // The window's chat tooltip names the owner, so it goes out only for a linked chat (or the call's).
+    const linked = controller.owner() || (controller.linkInfo?.().linked ? petChat : null)
     const theme = {}
     const css = window.getComputedStyle(document.documentElement)
     for (const [key, token] of [['surface','--popover-surface'],['ink','--foreground'],['border','--ui-stroke-secondary'],['accent','--ui-accent']]) {
@@ -3481,7 +3528,7 @@ function installCompanionTransport(ctx, controller) {
     }
     return { ...state, petVisible, bands: state.bands.map(n => Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : 0), theme,
       capabilities: [...(exact ? state.capabilities : state.capabilities.filter(a => ['stop','setMuted','bots'].includes(a))), 'hidePet'],
-      ...(exact ? { owner: {runtimeId:target.runtimeId,storedId:target.storedId,profile:target.profile,connection:target.connection} } : {}) }
+      ...(exact && linked === target ? { owner: {runtimeId:target.runtimeId,storedId:target.storedId,profile:target.profile,connection:target.connection} } : {}) }
   }
   const abandon = () => { clearTimeout(timer); timer = null; lease = null; route = null; pending.clear(); completed.clear(); acknowledgements.clear(); petVisible = false; update({ open: false, helper: false }) }
   // Teardown record (petTeardown*, module scope). Optional here: harnesses run this section alone.
@@ -4639,6 +4686,8 @@ function installHostedBots(ctx) {
   // leaseConn: the connection the lease was claimed for; up: its launch answered running:true;
   // lastError: why the latest claim, launch or pulse failed (Restore pets shows it).
   let leaseConn = '', up = false, lastError = ''
+  // leaseProfile: the profile the lease was claimed for (the broker rejects an owner on another route).
+  let leaseProfile = ''
   // hostEpoch: bumped when a Restore pets attempt times out, so the pump still serving it goes stale.
   let hostEpoch = 0
   // Teardown record (petTeardown*, module scope). Optional here: harnesses run this section alone.
@@ -4655,7 +4704,7 @@ function installHostedBots(ctx) {
   const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots())
   const closedByUser = error => /closed by the user/i.test(String(error?.message || error || ''))
   const forget = () => {
-    lease = null; leaseConn = ''; running = false; up = false; failures = 0; sheet.key = ''; sheet.id = ''
+    lease = null; leaseConn = ''; leaseProfile = ''; running = false; up = false; failures = 0; sheet.key = ''; sheet.id = ''
     uploaded.clear(); images.clear(); rejected.clear(); acks.clear()
     for (const name of Object.keys(feed)) delete feed[name]
   }
@@ -4758,7 +4807,11 @@ function installHostedBots(ctx) {
   }
   const presentation = spriteId => {
     const snap = liveController?.snapshot?.() || {}
+    // The linked chat, for the window's chat tooltip: only when it is on this lease's own route.
+    const linked = liveController?.linkInfo?.().linked ? petChat : null
+    const owner = linked && linked.connection === leaseConn && linked.profile === leaseProfile ? { runtimeId: linked.runtimeId, storedId: linked.storedId, profile: linked.profile, connection: linked.connection } : null
     return {
+      ...(owner ? { owner } : {}),
       ...(snap.descriptor ? { descriptor: snap.descriptor } : {}),
       lifecycle: snap.lifecycle || 'idle', status: snap.status || '',
       // hidePet as on the local transport: without it the broker refuses the pop-out's X (409).
@@ -4777,6 +4830,7 @@ function installHostedBots(ctx) {
         if (!botTracker?.showing(String(command.bot || ''))) throw new Error('Bot unavailable')
         botTracker.dismiss(String(command.bot || '')); return { id: command.id, ok: true }
       }
+      if (command.action === 'linkChat') throw new Error('In-app only')
       // start/stop/setMuted/chat/transcript/reply/hidePet/bots are the same owner actions the
       // local transport runs, so the hosted windows drive the real controller either way.
       await liveController.action(command)
@@ -4803,9 +4857,10 @@ function installHostedBots(ctx) {
         if (!connection || connection === 'local') return
         lastError = ''
         try {
-          const claimed = await petHostBridge('/companion/claim', { connection, profile: petProfileKey(petAtomGet(host.state.profile)), host: 'renderer' })
+          const claimProfile = petProfileKey(petAtomGet(host.state.profile))
+          const claimed = await petHostBridge('/companion/claim', { connection, profile: claimProfile, host: 'renderer' })
           if (stale()) { trace({ ev: 'claim-stale' }); void petHostBridge('/companion/release', claimed).catch(() => {}); return }
-          lease = claimed
+          lease = claimed; leaseProfile = claimProfile
         }
         catch (error) {
           if (stale()) return
