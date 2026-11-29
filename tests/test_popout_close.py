@@ -256,7 +256,7 @@ def test_owner_reconciles_a_user_close_whose_notification_was_lost(tmp_path, mon
     root = tmp_path / 'plugin'
     (root / 'data').mkdir(parents=True)
     broker = module.Broker(root)
-    monkeypatch.setattr(broker, 'runtime', lambda: {})
+    monkeypatch.setattr(broker, 'helper_probe', lambda: {'argv': ['helper'], 'env': {}, 'runtime': 'GTK3/WebKit2/native Wayland'})  # launch() probes via helper_probe (W1)
     app = FastAPI(); app.include_router(module.make_router(broker))
     client = TestClient(app, client=('127.0.0.1', 50000))
     gate = threading.Lock()
@@ -350,7 +350,7 @@ def test_broker_helper_endpoint_closed_ends_the_lease_as_user_closed(tmp_path, m
     root = tmp_path / 'plugin'
     (root / 'data').mkdir(parents=True)
     broker = module.Broker(root)
-    monkeypatch.setattr(broker, 'runtime', lambda: {})
+    monkeypatch.setattr(broker, 'helper_probe', lambda: {'argv': ['helper'], 'env': {}, 'runtime': 'GTK3/WebKit2/native Wayland'})  # launch() probes via helper_probe (W1)
     owner = broker.claim({'profile': 'default', 'connection': 'local'})
     broker.pulse({**owner, 'state': STATE})
     try:

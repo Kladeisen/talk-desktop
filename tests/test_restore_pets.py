@@ -99,7 +99,7 @@ def test_a_running_launch_retires_the_note(monkeypatch, tmp_path):
     root = tmp_path / 'plugin'; (root / 'data').mkdir(parents=True)
     broker = module.Broker(root)
     broker.last_teardown = {'at': WALL, 'reason': 'lease-expired', 'connection': 'local', 'profile': 'default'}
-    monkeypatch.setattr(broker, 'runtime', lambda: {})
+    monkeypatch.setattr(broker, 'helper_probe', lambda: {'argv': ['helper'], 'env': {}, 'runtime': 'GTK3/WebKit2/native Wayland'})  # launch() probes via helper_probe (W1)
     class Ready(Child):
         def __init__(self, *args, **kw):
             super().__init__(); self.stdin = self

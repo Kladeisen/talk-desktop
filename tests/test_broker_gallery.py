@@ -183,10 +183,11 @@ def test_capabilities_report_desktop_windows_only_on_linux_layer_shell(monkeypat
     assert module.Broker.capabilities()['desktopWindows'] is False
     monkeypatch.setattr(module.sys, 'platform', 'linux')
     monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
+    monkeypatch.delenv('XDG_RUNTIME_DIR', raising=False)  # else the session's own socket counts
     assert module.Broker.capabilities()['desktopWindows'] is False
     monkeypatch.setenv('WAYLAND_DISPLAY', 'wayland-1')
     monkeypatch.setattr(module.os.path, 'exists', lambda path: path == '/usr/bin/python')
-    assert module.Broker.capabilities() == {'desktopWindows': True, 'platform': 'linux', 'reason': ''}
+    assert module.Broker.capabilities() == {'desktopWindows': True, 'rendererHost': True, 'platform': 'linux', 'reason': ''}
 
 
 def test_runtime_refuses_cleanly_off_linux(tmp_path, monkeypatch):
