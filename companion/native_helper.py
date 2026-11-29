@@ -5,6 +5,7 @@ import cairo
 from input_regions import normalize_regions
 from native_platform import drag_begin, drag_drop, drag_follow, keep_reachable, reveal_owner, scaled_window, current_monitor
 from native_bots import BotWindow
+from native_transcript import TranscriptWindow
 
 gi.require_foreign('cairo')
 
@@ -84,6 +85,7 @@ win.add(web)
 queue=Queue(maxsize=32);stopping=threading.Event();wake=threading.Event();ready=False;drag=None
 main_monitor=None  # monitor the last drag dropped the pet on; None = wherever it opened
 bot_windows={}
+transcript_window=None  # the pop-out live transcript, created the first time the owner pops it out
 sprites={}  # sheet id -> data URI, fetched once from the broker's /sprite endpoint
 main_sprite=None  # sheet id the main view already holds; sheets travel once
 
@@ -105,9 +107,19 @@ def resize_main(state):
         for surface in bot_windows.values(): surface.place()
     bot_reset=state.get('botReset',0)
 
+def transcript_closed(ident=None, unreachable=False):
+    """The transcript window was closed here and the owner cannot be told: with no pet and no bot
+    window left to show, the helper has nothing to do and stops (never an unclosable window)."""
+    if unreachable and not win.get_visible() and not bot_windows:
+        GLib.idle_add(stop)
+
 def evaluate(value):
+    global transcript_window
     if not stopping.is_set():
         if value.get('warning'):
+            if transcript_window and transcript_window.failed(value.get('failed')):
+                transcript_closed(value.get('failed'), True)
+                return False
             web.evaluate_javascript('window.petReceive('+json.dumps(value)+')',-1,None,None,None,None,None)
             return False
         state=value.get('state',{})
@@ -138,6 +150,12 @@ def evaluate(value):
             value={**value,'state':{**state,'pet':{**pet,'sprite':sprites[pet['spriteId']]}}}
             main_sprite=pet['spriteId']
         web.evaluate_javascript('window.petReceive('+json.dumps(value,separators=(',',':'))+')',-1,None,None,None,None,None)
+        if value.get('error'):
+            if transcript_window and transcript_window.disconnected(value['error']): transcript_closed(None, True)
+        elif 'state' in value:
+            if transcript_window is None and state.get('transcriptOut') is True:
+                transcript_window=TranscriptWindow(globals(),send_bot)
+            if transcript_window: transcript_window.update(value)
     return False
 
 def stop(*args):
@@ -147,6 +165,7 @@ def stop(*args):
 
 def quit_windows(*args):
     for surface in bot_windows.values(): surface.win.destroy()
+    if transcript_window: transcript_window.win.destroy()
     bot_windows.clear();win.destroy();Gtk.main_quit();return False
 
 USER_CLOSE_EXIT=3  # dashboard/companion_broker.py USER_CLOSE_EXIT: "the user closed me", even if /closed was lost
@@ -162,6 +181,7 @@ def close_locally():
     stopping.set();closed_by_user=True
     win.hide()
     for surface in bot_windows.values(): surface.win.hide()
+    if transcript_window: transcript_window.hide()
     def report():
         try: request('/closed',{})
         except Exception: pass

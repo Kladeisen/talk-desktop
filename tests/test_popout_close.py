@@ -96,7 +96,7 @@ def helper(main_visible=True, bots=('alpha', 'beta')):
     web = SimpleNamespace(evaluate_javascript=lambda *args: shown.append(args[0]))
     namespace = dict(
         json=json, threading=SimpleNamespace(Thread=lambda target, daemon: SimpleNamespace(start=target)),
-        stopping=threading.Event(), win=win, web=web, bot_windows={name: SimpleNamespace(win=Win()) for name in bots},
+        stopping=threading.Event(), transcript_window=None, win=win, web=web, bot_windows={name: SimpleNamespace(win=Win()) for name in bots},
         request=lambda path, payload: requests.append(path) or {'closed': True},
         GLib=SimpleNamespace(idle_add=lambda fn, *args: fn(*args)), Gtk=SimpleNamespace(main_quit=lambda: quits.append(True)),
         ready=True, sprites={}, main_sprite=None, BotWindow=None, send_bot=None)

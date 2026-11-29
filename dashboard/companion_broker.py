@@ -32,7 +32,12 @@ bot_progress = _gallery_import.module_from_spec(_progress_spec)
 _progress_spec.loader.exec_module(bot_progress)
 portable = gallery.portable  # shared cross-platform helpers (dashboard/portable.py)
 
-ACTIONS = {'start', 'stop', 'setMuted', 'chat', 'transcript', 'reply', 'bots', 'hidePet', 'botChat', 'botDismiss'}
+ACTIONS = {'start', 'stop', 'setMuted', 'chat', 'transcript', 'reply', 'bots', 'hidePet', 'botChat', 'botDismiss', 'transcriptOut', 'transcriptIn'}
+# Pop-out transcript window: at most 40 items of at most 600 characters, a speaker of at most 60.
+TRANSCRIPT_ROLES = {'user', 'bot', 'tool', 'sys'}
+TRANSCRIPT_ITEMS = 40
+TRANSCRIPT_TEXT = 600
+TRANSCRIPT_SPEAKER = 60
 MAX_REPLY = 500
 MAX_BODY = 16384
 # A renderer-hosted sheet or avatar arrives once per id, base64-inflated: one image per request,
@@ -254,6 +259,31 @@ class Broker:
             result.append(clean)
         return result
 
+    def sanitize_transcript(self, state):
+        """The pop-out transcript: transcriptOut (bool) and, only while it is true, the transcript."""
+        out = state.get('transcriptOut', False)
+        if type(out) is not bool:
+            self.fail(400, 'Invalid transcript toggle')
+        if not out:
+            if 'transcript' in state:
+                self.fail(400, 'Unexpected transcript')
+            return {'transcriptOut': False}
+        transcript = state.get('transcript')
+        if not isinstance(transcript, dict) or set(transcript) != {'rev', 'speaker', 'items'}:
+            self.fail(400, 'Invalid transcript')
+        rev, speaker, items = transcript['rev'], transcript['speaker'], transcript['items']
+        if type(rev) is not int or not 0 <= rev <= 2**53 or not isinstance(speaker, str) or len(speaker) > TRANSCRIPT_SPEAKER:
+            self.fail(400, 'Invalid transcript')
+        if not isinstance(items, list) or len(items) > TRANSCRIPT_ITEMS:
+            self.fail(400, 'Invalid transcript items')
+        clean = []
+        for item in items:
+            if (not isinstance(item, dict) or set(item) != {'role', 'text', 'done'} or item['role'] not in TRANSCRIPT_ROLES
+                    or not isinstance(item['text'], str) or len(item['text']) > TRANSCRIPT_TEXT or type(item['done']) is not bool):
+                self.fail(400, 'Invalid transcript item')
+            clean.append({'role': item['role'], 'text': item['text'], 'done': item['done']})
+        return {'transcriptOut': True, 'transcript': {'rev': rev, 'speaker': speaker, 'items': clean}}
+
     def bot_avatar(self, name):
         """Bounded regular avatar image below the profile, never through a symlink."""
         try:
@@ -394,7 +424,7 @@ class Broker:
             self.fail(409, 'Stale owner generation')
 
     def sanitize(self, state):
-        if not isinstance(state, dict) or set(state) - {'descriptor','lifecycle','status','muted','bands','capabilities','theme','owner','narration','attention','bots','botsEnabled','petVisible','petSize','botSize','botReset','pet'}:
+        if not isinstance(state, dict) or set(state) - {'descriptor','lifecycle','status','muted','bands','capabilities','theme','owner','narration','attention','bots','botsEnabled','petVisible','petSize','botSize','botReset','pet','transcriptOut','transcript'}:
             self.fail(400, 'Unsupported presentation field')
         life = state.get('lifecycle')
         if life not in {'idle','connecting','connected','error'}:
@@ -422,6 +452,8 @@ class Broker:
                 result[key] = state[key]
         if 'bots' in state:
             result['bots'] = self.sanitize_bots(state['bots'], hosted=self.hosted())
+        if 'transcriptOut' in state or 'transcript' in state:
+            result.update(self.sanitize_transcript(state))
         if 'pet' in state:
             # Hosted windows draw the chat's own pet: the renderer uploaded that sheet here.
             if not self.hosted():
@@ -519,7 +551,10 @@ class Broker:
             self.expire()
             if not self.owner or not self.state:
                 self.fail(410,'Voice owner disconnected')
-            if set(data)-{'id','generation','action','muted','text','bot'}:
+            if set(data)-{'id','generation','action','muted','text','bot','dock'}:
+                self.fail(400,'Unknown command field')
+            # Dock (transcript window): close it and open the in-app transcript instead.
+            if 'dock' in data and (data.get('action') != 'transcriptIn' or type(data['dock']) is not bool):
                 self.fail(400,'Unknown command field')
             bot_action = data.get('action') in {'botChat','botDismiss'}
             if bot_action:

@@ -485,6 +485,14 @@ the pets look on those systems.
 
 ### Native pop-out (Linux Wayland)
 
+The live transcript pops out too: the arrow in the transcript popover's header (**Pop out
+transcript** / **Dock transcript**) opens it as one more window of the same helper and lease
+(320×420, bottom-right, above windows but below the pets, no keyboard focus, dragged by its
+header). It shows the same bubbles and call state, and its **Hang up** runs the app's own stop.
+**Dock** closes it and opens the transcript in Hermes; **X** closes it. Both hide the window at
+once; if the app no longer answers and nothing else is popped out, the helper quits. The window is
+session-only and stays open with the final transcript after a call ends.
+
 Click the round **pop-out arrow** beside the in-app pet's chat/transcript controls.
 Its accessible title toggles between **Pop out pet** and **Close pop-out pet**
 from the helper's reported state. It disables while launching/closing, and errors

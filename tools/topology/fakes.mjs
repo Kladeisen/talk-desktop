@@ -14,7 +14,7 @@ export const BROKER = {
   WATCH_MS: 1000,          // watch() loop
   HELPER_POLL_MS: 200,     // native_helper worker: wake.wait(.2)
   HELPER_GIVE_UP_MS: 5000, // native_helper: stop after >5 s without a successful /state
-  ACTIONS: ['start', 'stop', 'setMuted', 'chat', 'transcript', 'reply', 'bots', 'hidePet', 'botChat', 'botDismiss'],
+  ACTIONS: ['start', 'stop', 'setMuted', 'chat', 'transcript', 'reply', 'bots', 'hidePet', 'botChat', 'botDismiss', 'transcriptOut', 'transcriptIn'],
 }
 export const STATUS = {
   ownerUnavailable: [401, 'Owner unavailable'],

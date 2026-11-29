@@ -2208,18 +2208,28 @@ function TrIcon({ size = 13, color = 'currentColor' }) {
 }
 
 // Transcript panel: popover anchored to the button (transient, closes itself).
-function LivePanel() {
+function LivePanel({ onClose } = {}) {
   const s = useLiveState()
+  const pop = usePetCompanion()
   const stop = () => { void liveController?.action({ action: 'stop' }) }
-  const dot = s.err ? '#dc2626' : (s.stage === 'connected' ? '#22c55e' : '#f59e0b')
-  const status = s.err ? 'error' : (s.spkBot ? 'speaking' : (s.spkUser ? 'listening' : (s.stage === 'connected' ? 'live' : s.stage)))
+  const { dot, status, color } = petTranscriptHeader(s)
+  // Same rule as the pet's pop-out button: hidden where no desktop pop-out exists.
+  const canPop = !(pop.desktopWindows === false && pop.hostWindows !== true)
+  const popTitle = pop.transcriptOut === true ? 'Dock transcript' : 'Pop out transcript'
   return jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
     jsxs('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '10px 14px 6px' }, children: [
       jsxs('div', { style: { display: 'flex', alignItems: 'center', minWidth: 0 }, children: [
         jsx('span', { style: { width: 7, height: 7, borderRadius: '50%', flexShrink: 0, marginRight: 7, background: dot } }),
         jsx('div', { style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: botSpeaker() })
       ] }),
-      jsx('div', { style: { fontSize: 10.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', flexShrink: 0, color: s.err ? '#dc2626' : (s.spkBot ? '#7c3aed' : '#3b82f6') }, children: status })
+      jsxs('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }, children: [
+        jsx('div', { style: { fontSize: 10.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', flexShrink: 0, color }, children: status }),
+        canPop && jsx('button', { type: 'button', 'data-talk-transcript-popout': '', title: popTitle, 'aria-label': popTitle, 'aria-pressed': pop.transcriptOut === true,
+          disabled: pop.busy === true,
+          onClick: () => { if (pop.transcriptOut === true) void petCompanion.dockTranscript?.(); else { void petCompanion.popTranscript?.(); onClose?.() } },
+          style: { width: 22, height: 22, padding: 3, border: 'none', borderRadius: '50%', background: 'transparent', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: pop.transcriptOut === true ? 'var(--ui-accent, #3b82f6)' : 'var(--ui-text-tertiary, #71717a)' },
+          children: jsx('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': 'true', children: jsx('path', { d: 'M14 3h7v7M21 3l-9 9M10 5H4v15h15v-6' }) }) })
+      ] })
     ] }),
     jsx(TranscriptView, { max: 240 }),
     jsx('div', { style: { padding: '6px 14px 12px' }, children: jsx(Button, {
@@ -2229,6 +2239,17 @@ function LivePanel() {
       children: 'Hang up'
     }) })
   ] })
+}
+
+// Re-render on pop-out state changes (busy, open, transcriptOut, host capability).
+function usePetCompanion() {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const h = () => setTick(n => n + 1)
+    window.addEventListener('talk-desktop:companion', h)
+    return () => window.removeEventListener('talk-desktop:companion', h)
+  }, [])
+  return petCompanion
 }
 
 // One start/stop path for every call button (the composer toggle and the Pets & voice panel).
@@ -2389,7 +2410,7 @@ function ComposerLiveButton({ ctx }) {
             }) }),
             jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 320 },
               onFocusOutside: e => { try { e.preventDefault() } catch {} },
-              children: jsx(LivePanel, {}) })
+              children: jsx(LivePanel, { onClose: () => setShowTr(false) }) })
           ]
         })
       }),
@@ -2401,28 +2422,53 @@ function ComposerLiveButton({ ctx }) {
 // ── Live transcript (Codex Live style) ────────────────────────────────────
 
 function renderBubble(m, key) {
-  if (m.role === 'sys') return jsx('div', { style: { textAlign: 'center', fontSize: 10.5, color: '#8e8e93', lineHeight: 1.4, padding: '0 8px' }, children: m.text }, 'tr-' + key)
-  if (m.role === 'tool') return jsx('div', { style: { display: 'flex', justifyContent: 'center' }, children: jsxs('span', {
-    style: { display: 'inline-flex', alignItems: 'flex-start', gap: 5, fontSize: 10, color: '#b0b0b6', background: 'rgba(127,127,127,0.14)', border: '1px solid rgba(127,127,127,0.18)', borderRadius: 10, padding: '3px 9px', maxWidth: '92%', lineHeight: 1.45, textAlign: 'left' }, children: [
-      jsx('span', { style: { flexShrink: 0, opacity: 0.9 }, children: '⚙︎' }),
-      jsx('span', { style: { wordBreak: 'break-word' }, children: m.text })
+  const b = petBubbleParts(m, botSpeaker())
+  if (b.kind === 'sys') return jsx('div', { style: b.style, children: b.text }, 'tr-' + key)
+  if (b.kind === 'tool') return jsx('div', { style: b.style, children: jsxs('span', { style: b.pill, children: [
+      jsx('span', { style: b.iconStyle, children: b.icon }),
+      jsx('span', { style: b.textStyle, children: b.text })
     ] }) }, 'tr-' + key)
-  const isUser = m.role === 'user'
-  return jsxs('div', {
-    style: { display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start' },
-    children: [
-      jsx('div', { style: { fontSize: 10, fontWeight: 600, color: '#8e8e93', margin: isUser ? '0 7px 1px 0' : '0 0 1px 7px' }, children: isUser ? 'You' : botSpeaker() }),
-      jsx('div', {
-        style: {
-          maxWidth: '84%', padding: '6px 11px', borderRadius: 15, fontSize: 12, lineHeight: 1.35,
-          background: isUser ? '#0a84ff' : '#2c2c2e', color: '#ffffff',
-          borderBottomRightRadius: isUser ? 5 : 15, borderBottomLeftRadius: isUser ? 15 : 5,
-          opacity: m.done === false ? 0.72 : 1, whiteSpace: 'pre-wrap', wordBreak: 'break-word'
-        },
-        children: m.text
-      })
-    ]
-  }, 'tr-' + key)
+  return jsxs('div', { style: b.style, children: [
+    jsx('div', { style: b.labelStyle, children: b.label }),
+    jsx('div', { style: b.bubble, children: b.text })
+  ] }, 'tr-' + key)
+}
+
+// ── Pop-out transcript (the native helper's transcript window) ───────────
+// Session-only: petCompanion.transcriptOut. While it is true the pulsed state carries `transcript`.
+const PET_TRANSCRIPT_BYTES = 8000, PET_TRANSCRIPT_ITEMS = 40, PET_TRANSCRIPT_TEXT = 600
+function petUtf8Length(text) {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) { n += 4; i++ }
+    else n += 3
+  }
+  return n
+}
+// The last 40 items, each text ≤ 600 chars, oldest trimmed until the JSON is ≤ 8000 bytes (the
+// broker's MAX_BODY is 16384 for the whole pulse).
+function petTranscriptPayload() {
+  const items = transcript.slice(-PET_TRANSCRIPT_ITEMS).map(m => ({
+    role: ['user', 'bot', 'tool', 'sys'].includes(m.role) ? m.role : 'sys',
+    text: String(m.text == null ? '' : m.text).slice(0, PET_TRANSCRIPT_TEXT), done: m.done !== false }))
+  const out = { rev: Math.max(0, Math.floor(Number(bus.transcriptRev) || 0)), speaker: String(botSpeaker()).slice(0, 60), items }
+  while (out.items.length && petUtf8Length(JSON.stringify(out)) > PET_TRANSCRIPT_BYTES) out.items.shift()
+  return out
+}
+// The pulsed transcript keys: omitted (= false) unless the window is out, so an older broker only
+// rejects them while a transcript is popped out.
+function petTranscriptState() {
+  return petCompanion.transcriptOut === true ? { transcriptOut: true, transcript: petTranscriptPayload() } : {}
+}
+// Owner side of the window's commands (both transports). transcriptIn closes it; dock: true also opens
+// the in-app transcript (the helper has already revealed the Hermes window).
+function petTranscriptCommand(command) {
+  petCompanion.transcriptOut = command.action === 'transcriptOut'
+  window.dispatchEvent(new CustomEvent('talk-desktop:companion'))
+  if (command.action === 'transcriptIn' && command.dock === true) void openCompanionTranscript().catch(() => {})
 }
 
 function useTranscriptRev() {
@@ -3319,6 +3365,28 @@ function petElapsed(since) {
   const s = Math.max(0, Math.floor(Date.now()/1000 - since))
   return s < 60 ? s + 's' : s < 3600 ? Math.floor(s/60) + 'm' : Math.floor(s/3600) + 'h ' + Math.floor(s%3600/60) + 'm'
 }
+// Live transcript, shared by the in-app LivePanel/TranscriptView and the pop-out transcript window
+// (companion/transcriptview.js). s: { err, stage, spkBot, spkUser }.
+function petTranscriptHeader(s) {
+  return { dot: s.err ? '#dc2626' : (s.stage === 'connected' ? '#22c55e' : '#f59e0b'),
+    status: s.err ? 'error' : (s.spkBot ? 'speaking' : (s.spkUser ? 'listening' : (s.stage === 'connected' ? 'live' : s.stage))),
+    color: s.err ? '#dc2626' : (s.spkBot ? '#7c3aed' : '#3b82f6') }
+}
+// One transcript bubble as plain parts and styles (string values, so React and plain DOM both take them).
+function petBubbleParts(m, speaker) {
+  if (m.role === 'sys') return { kind: 'sys', text: m.text, style: { textAlign: 'center', fontSize: '10.5px', color: '#8e8e93', lineHeight: '1.4', padding: '0 8px' } }
+  if (m.role === 'tool') return { kind: 'tool', text: m.text, icon: '⚙︎', style: { display: 'flex', justifyContent: 'center' },
+    pill: { display: 'inline-flex', alignItems: 'flex-start', gap: '5px', fontSize: '10px', color: '#b0b0b6', background: 'rgba(127,127,127,0.14)', border: '1px solid rgba(127,127,127,0.18)', borderRadius: '10px', padding: '3px 9px', maxWidth: '92%', lineHeight: '1.45', textAlign: 'left' },
+    iconStyle: { flexShrink: '0', opacity: '0.9' }, textStyle: { wordBreak: 'break-word' } }
+  const isUser = m.role === 'user'
+  return { kind: 'chat', text: m.text, label: isUser ? 'You' : speaker,
+    style: { display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start' },
+    labelStyle: { fontSize: '10px', fontWeight: '600', color: '#8e8e93', margin: isUser ? '0 7px 1px 0' : '0 0 1px 7px' },
+    bubble: { maxWidth: '84%', padding: '6px 11px', borderRadius: '15px', fontSize: '12px', lineHeight: '1.35',
+      background: isUser ? '#0a84ff' : '#2c2c2e', color: '#ffffff',
+      borderBottomRightRadius: isUser ? '5px' : '15px', borderBottomLeftRadius: isUser ? '15px' : '5px',
+      opacity: m.done === false ? '0.72' : '1', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }
+}
 // COMPANION_SHARED_END
 function companionDescriptor(active) { return petDescriptor(active, bus.muted) }
 
@@ -3526,11 +3594,16 @@ function installCompanionTransport(ctx, controller) {
       const color = css.getPropertyValue(token).trim()
       if (/^(#[a-fA-F0-9]{3,8}|rgba?\([0-9.,% ]+\))$/.test(color)) theme[key] = color
     }
-    return { ...state, petVisible, bands: state.bands.map(n => Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : 0), theme,
-      capabilities: [...(exact ? state.capabilities : state.capabilities.filter(a => ['stop','setMuted','bots'].includes(a))), 'hidePet'],
+    // Optional here: harnesses run this section alone.
+    const transcriptKeys = typeof petTranscriptState === 'function' ? petTranscriptState() : {}
+    return { ...state, petVisible, ...transcriptKeys, bands: state.bands.map(n => Number.isFinite(n) ? Math.max(0,Math.min(1,n)) : 0), theme,
+      capabilities: [...(exact ? state.capabilities : state.capabilities.filter(a => ['stop','setMuted','bots'].includes(a))), 'hidePet', ...(transcriptKeys.transcriptOut ? ['transcriptIn'] : [])],
       ...(exact && linked === target ? { owner: {runtimeId:target.runtimeId,storedId:target.storedId,profile:target.profile,connection:target.connection} } : {}) }
   }
-  const abandon = () => { clearTimeout(timer); timer = null; lease = null; route = null; pending.clear(); completed.clear(); acknowledgements.clear(); petVisible = false; update({ open: false, helper: false }) }
+  // The helper's windows are gone with the lease, the transcript window too.
+  const abandon = () => { clearTimeout(timer); timer = null; lease = null; route = null; pending.clear(); completed.clear(); acknowledgements.clear(); petVisible = false; update({ open: false, helper: false, ...(petCompanion.transcriptOut === true ? { transcriptOut: false } : {}) }) }
+  // Anything that needs the helper: the pet, desktop bot pets or the pop-out transcript.
+  const popoutNeeded = () => petVisible || petBotsOnDesktop() || petCompanion.transcriptOut === true
   // Teardown record (petTeardown*, module scope). Optional here: harnesses run this section alone.
   const teardown = (reason, detail, before) => { if (before && typeof petTeardownSave === 'function') petTeardownSave(reason, detail, before) }
   const snapshotNow = showing => typeof petTeardownSnapshot === 'function' ? petTeardownSnapshot(showing) : null
@@ -3541,7 +3614,7 @@ function installCompanionTransport(ctx, controller) {
   const cancel = () => { recovery = null; clearTimeout(watcher); watcher = null }
   const watch = () => { clearTimeout(watcher); watcher = recovery && !disposed ? setTimeout(resume, 1000) : null }
   const routeLost = () => {
-    const back = route && !disposed && (petVisible || petBotsOnDesktop()) ? { ...route, lease, petVisible, bots: petBotsOnDesktop() } : null
+    const back = route && !disposed && popoutNeeded() ? { ...route, lease, petVisible, bots: petBotsOnDesktop(), transcriptOut: petCompanion.transcriptOut === true } : null
     if (back) teardown('route', routeName(), snapshotNow(petVisible))
     abandon()
     if (!back) return
@@ -3564,7 +3637,8 @@ function installCompanionTransport(ctx, controller) {
     }
     if (lease || launching || !at(back)) return watch()
     recovery = null
-    if (back.petVisible || (back.bots && petBotsOnDesktop())) await launch(back.petVisible, true)
+    if (back.transcriptOut) update({ transcriptOut: true })
+    if (back.petVisible || (back.bots && petBotsOnDesktop()) || back.transcriptOut) await launch(back.petVisible, true)
   }
   const pulse = async () => {
     if (disposed || !lease || pumping) return
@@ -3590,7 +3664,8 @@ function installCompanionTransport(ctx, controller) {
           let ack
           try {
             if (!sameRoute() || (!presentation().capabilities.includes(command.action) && !(['botChat','botDismiss'].includes(command.action) && botTracker?.showing(command.bot)))) throw new Error('Action unavailable')
-            await controller.action(command)
+            if (command.action === 'transcriptIn') transcriptCommand(command)
+            else await controller.action(command)
             ack = { id: command.id, ok: true }
           } catch { ack = { id: command.id, ok: false, error: 'Owner action unavailable' } }
           if (lease !== current || disposed) return
@@ -3678,13 +3753,13 @@ function installCompanionTransport(ctx, controller) {
         await rest('pulse', { ...current, state:presentation(), acks:[] })
         if (disposed || lease !== current || stale()) return
         if (!sameRoute()) { routeLost(); return }
-        if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+        if (!popoutNeeded()) { await rest('release',current); abandon(); return }
         // Close can cancel a pending promotion while the existing bot helper stays up.
         if (showPet && !petVisible) { void pulse(); return }
         const reply = await rest('launch',current)
         if (disposed || lease !== current || stale()) return
         if (!sameRoute()) { routeLost(); return }
-        if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+        if (!popoutNeeded()) { await rest('release',current); abandon(); return }
         update({ open: reply.running === true && petVisible, helper: reply.running === true })
         if (reply.running === true) clearTeardown(false)  // the pets are back: nothing left to explain
         else launchWhy = launchReason(reply)
@@ -3709,11 +3784,11 @@ function installCompanionTransport(ctx, controller) {
       await rest('pulse', { ...current, state:presentation(), acks:[] })
       if (disposed || lease !== current || stale()) return
       if (!sameRoute()) { routeLost(); return }
-      if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+      if (!popoutNeeded()) { await rest('release',current); abandon(); return }
       const reply = await rest('launch',current)
       if (disposed || lease !== current || stale()) return
       if (!sameRoute()) { routeLost(); return }
-      if (!petVisible && !petBotsOnDesktop()) { await rest('release',current); abandon(); return }
+      if (!popoutNeeded()) { await rest('release',current); abandon(); return }
       update({ open: reply.running === true && petVisible, helper: reply.running === true })
       if (reply.running === true) clearTeardown(false)
       else launchWhy = launchReason(reply)
@@ -3737,7 +3812,7 @@ function installCompanionTransport(ctx, controller) {
     if (hostedPopOut()) { petCompanion.wantPopOut = false; window.dispatchEvent(new CustomEvent('talk-desktop:bots')); return }
     // Record close intent even while claim/publication/launch is unresolved.
     if (launching) return
-    if (petBotsOnDesktop() && lease) { await pulse(); return }
+    if ((petBotsOnDesktop() || petCompanion.transcriptOut === true) && lease) { await pulse(); return }
     launching = true; update({ busy: true, error: '' })
     const current = lease
     try { if (current && sameRoute()) await rest('release',current); abandon() }
@@ -3748,8 +3823,31 @@ function installCompanionTransport(ctx, controller) {
   petCompanion.syncBots = async () => {
     window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
     if (petBotsOnDesktop()) { await botTracker.refresh(); await launch(false) }
-    else if (!petVisible) await close()
+    else if (!petVisible && petCompanion.transcriptOut !== true) await close()
     else await pulse()
+  }
+  // The pop-out transcript: one more window of the same helper and lease. Opening is in-app only;
+  // the pet stays hidden if it is. On a remote chat the hosted pump (installHostedBots) serves it.
+  const transcriptCommand = command => {
+    if (typeof petTranscriptCommand === 'function') petTranscriptCommand(command)
+    else { petCompanion.transcriptOut = command.action === 'transcriptOut' }
+    if (petCompanion.transcriptOut !== true && lease && !popoutNeeded()) void close()
+  }
+  petCompanion.popTranscript = async () => {
+    if (disposed) return
+    petCompanion.userClosed = false
+    update({ transcriptOut: true })
+    if (hostedPopOut()) { window.dispatchEvent(new CustomEvent('talk-desktop:bots')); return }
+    if (lease) { await pulse(); return }
+    await launch(false)
+    // No helper came up (no desktop windows here, a refused claim): nothing is out.
+    if (!lease && petCompanion.transcriptOut === true) update({ transcriptOut: false })
+  }
+  petCompanion.dockTranscript = async () => {
+    if (disposed) return
+    transcriptCommand({ action: 'transcriptIn' })
+    if (hostedPopOut()) window.dispatchEvent(new CustomEvent('talk-desktop:bots'))
+    else if (lease && popoutNeeded()) await pulse()
   }
   petCompanion.toggle = () => petCompanion.open ? close() : launch()
   // Restore pets (Pets & voice panel, and the palette's Pop out pet when this machine hosts windows):
@@ -4364,7 +4462,7 @@ function CompanionTranscript() {
   const [open, setOpen] = useState(false)
   useEffect(() => { const show = () => setOpen(true); window.addEventListener('talk-desktop:open-transcript', show); return () => window.removeEventListener('talk-desktop:open-transcript', show) }, [])
   if (!open) return null
-  return jsx(Dialog, { open, onOpenChange: setOpen, children: jsxs(DialogContent, { 'data-talk-companion-transcript': '', 'aria-label': 'Live transcript', style: { width: 320, maxHeight: '70vh', overflow: 'auto' }, children: [jsx(DialogTitle, { children: 'Live transcript' }), jsx('button', { 'aria-label': 'Close transcript', onClick: () => setOpen(false), children: 'Close' }), jsx(LivePanel, {})] }) })
+  return jsx(Dialog, { open, onOpenChange: setOpen, children: jsxs(DialogContent, { 'data-talk-companion-transcript': '', 'aria-label': 'Live transcript', style: { width: 320, maxHeight: '70vh', overflow: 'auto' }, children: [jsx(DialogTitle, { children: 'Live transcript' }), jsx('button', { 'aria-label': 'Close transcript', onClick: () => setOpen(false), children: 'Close' }), jsx(LivePanel, { onClose: () => setOpen(false) })] }) })
 }
 
 // ── The pet narrates background work (sub-agents) ──────────────────────────
@@ -4700,8 +4798,9 @@ function installHostedBots(ctx) {
   // wantPopOut is the intent, open means a window is up: the in-app pet only hides for the latter.
   const hostedPet = () => !disposed && petCompanion.wantPopOut === true && petCompanion.hostWindows === true && petBotConnection() !== 'local'
   const hostedBots = () => !disposed && !!botTracker?.enabled() && petBotConnection() !== 'local' && petBotPlacement() === 'desktop'
+  const hostedTranscript = () => !disposed && petCompanion.transcriptOut === true && petCompanion.hostWindows === true && petBotConnection() !== 'local'
   // A window the user closed with its own X stays closed until an explicit pop-out or bot toggle.
-  const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots())
+  const hostedHere = () => petCompanion.userClosed !== true && (hostedPet() || hostedBots() || hostedTranscript())
   const closedByUser = error => /closed by the user/i.test(String(error?.message || error || ''))
   const forget = () => {
     lease = null; leaseConn = ''; leaseProfile = ''; running = false; up = false; failures = 0; sheet.key = ''; sheet.id = ''
@@ -4807,6 +4906,7 @@ function installHostedBots(ctx) {
   }
   const presentation = spriteId => {
     const snap = liveController?.snapshot?.() || {}
+    const transcriptKeys = hostedTranscript() && typeof petTranscriptState === 'function' ? petTranscriptState() : {}
     // The linked chat, for the window's chat tooltip: only when it is on this lease's own route.
     const linked = liveController?.linkInfo?.().linked ? petChat : null
     const owner = linked && linked.connection === leaseConn && linked.profile === leaseProfile ? { runtimeId: linked.runtimeId, storedId: linked.storedId, profile: linked.profile, connection: linked.connection } : null
@@ -4815,7 +4915,8 @@ function installHostedBots(ctx) {
       ...(snap.descriptor ? { descriptor: snap.descriptor } : {}),
       lifecycle: snap.lifecycle || 'idle', status: snap.status || '',
       // hidePet as on the local transport: without it the broker refuses the pop-out's X (409).
-      bands: Array.isArray(snap.bands) ? snap.bands : [], capabilities: [...new Set([...(Array.isArray(snap.capabilities) ? snap.capabilities : []), 'hidePet'])],
+      bands: Array.isArray(snap.bands) ? snap.bands : [], capabilities: [...new Set([...(Array.isArray(snap.capabilities) ? snap.capabilities : []), 'hidePet', ...(transcriptKeys.transcriptOut ? ['transcriptIn'] : [])])],
+      ...transcriptKeys,
       muted: !!snap.muted, petVisible: !!spriteId && petCompanion.wantPopOut === true, petSize: petSizes.pet, botSize: petSizes.bots, botReset: petBotReset,
       botsEnabled: !!botTracker?.enabled(), bots: hostedBots() ? botState() : [],
       ...(spriteId ? { pet: { spriteId } } : {}),
@@ -4831,6 +4932,10 @@ function installHostedBots(ctx) {
         botTracker.dismiss(String(command.bot || '')); return { id: command.id, ok: true }
       }
       if (command.action === 'linkChat') throw new Error('In-app only')
+      if (command.action === 'transcriptIn') {
+        if (typeof petTranscriptCommand === 'function') petTranscriptCommand(command); else petCompanion.transcriptOut = false
+        return { id: command.id, ok: true }
+      }
       // start/stop/setMuted/chat/transcript/reply/hidePet/bots are the same owner actions the
       // local transport runs, so the hosted windows drive the real controller either way.
       await liveController.action(command)

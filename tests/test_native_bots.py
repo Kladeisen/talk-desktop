@@ -53,7 +53,7 @@ def test_helper_reconciles_windows_without_closing_bots_when_main_pet_hides():
         def receive(self,value): self.values.append(value)
     win=Widget();win.show_all()
     win.hide=lambda:setattr(win,'visible',False)
-    namespace=dict(stopping=threading.Event(),web=Widget(),win=win,bot_windows={},BotWindow=Surface,json=__import__('json'),send_bot=lambda value:None,ready=True,sprites={},main_sprite=None)
+    namespace=dict(stopping=threading.Event(),web=Widget(),win=win,bot_windows={},transcript_window=None,BotWindow=Surface,json=__import__('json'),send_bot=lambda value:None,ready=True,sprites={},main_sprite=None)
     exec(compile(ast.Module(body=[evaluate],type_ignores=[]),'<helper-evaluate>','exec'),namespace)
     value=dict(generation='g',state=dict(petVisible=False,bots=[dict(id='alpha',status='Working'),dict(id='beta',status='Finished')]),acks={})
     namespace['evaluate'](value)
@@ -81,7 +81,7 @@ def test_helper_sends_the_selected_pet_sheet_to_the_main_view_once():
     web=Widget();scripts=[]
     web.evaluate_javascript=lambda script,*args:scripts.append(script)
     sheet='data:image/webp;base64,AAAA'
-    namespace=dict(stopping=threading.Event(),web=web,win=Widget(),bot_windows={},BotWindow=None,json=__import__('json'),send_bot=lambda value:None,ready=True,sprites={'a'*64:sheet},main_sprite=None)
+    namespace=dict(stopping=threading.Event(),web=web,win=Widget(),bot_windows={},transcript_window=None,BotWindow=None,json=__import__('json'),send_bot=lambda value:None,ready=True,sprites={'a'*64:sheet},main_sprite=None)
     exec(compile(ast.Module(body=[evaluate],type_ignores=[]),'<helper-evaluate>','exec'),namespace)
     value=dict(generation='g',state=dict(petVisible=True,pet=dict(spriteId='a'*64)),acks={})
     namespace['evaluate'](value)

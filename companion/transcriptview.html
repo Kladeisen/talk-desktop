@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'nonce-TRANSCRIPT_NONCE'; style-src 'unsafe-inline'; connect-src 'none'; media-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"><style>
+:root{--surface:#1c1b20;--ink:#f5eff9;--border:#4a4452;--accent:#c79cef}*{box-sizing:border-box}
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:transparent;color:var(--ink);font:13px system-ui;-webkit-user-select:none;user-select:none}
+#panel{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+#head{display:flex;align-items:center;gap:8px;padding:10px 10px 6px 14px;cursor:grab;touch-action:none}
+#dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;background:#f59e0b}
+#speaker{font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+#status{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;flex-shrink:0}
+#head button{width:22px;height:22px;padding:3px;border:none;border-radius:50%;background:transparent;color:var(--ink);opacity:.8;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+#head button:hover{opacity:1;background:rgba(127,127,127,.18)}
+#label{padding:0 12px 4px;font-size:10px;font-weight:700;letter-spacing:.05em;color:#a1a1aa;text-transform:uppercase}
+#wrap{position:relative;flex:1;min-height:0}
+#list{position:absolute;inset:0;overflow-y:auto;display:flex;flex-direction:column;gap:7px;padding:2px 12px 8px}
+#empty{padding:22px 10px 18px;text-align:center;color:#8e8e93;font-size:10.5px;line-height:1.4}
+#more{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);border:none;border-radius:999px;padding:3px 10px;font-size:10px;font-weight:700;cursor:pointer;background:#3b82f6;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#more[hidden]{display:none}
+#foot{padding:6px 14px 12px}
+#hangup{width:100%;height:32px;border:none;border-radius:8px;font:600 13px system-ui;background:#dc2626;color:#fff;cursor:pointer}
+#hangup:disabled{background:rgba(127,127,127,.25);color:#a1a1aa;cursor:not-allowed}
+</style></head><body><div id="panel" role="dialog" aria-label="Live transcript"><div id="head"><span id="dot"></span><div id="speaker">Hermes</div><div id="status">idle</div><button id="dock" type="button" title="Dock transcript" aria-label="Dock transcript"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 21H3v-7M3 21l9-9M14 19h6V4H5v6"/></svg></button><button id="close" type="button" title="Close transcript" aria-label="Close transcript"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="label">Conversation</div><div id="wrap"><div id="list" role="log" aria-live="polite"></div><button id="more" type="button" hidden>↓ new</button></div><div id="foot"><button id="hangup" type="button" disabled>Call ended</button></div></div><script nonce="TRANSCRIPT_NONCE">TRANSCRIPT_SCRIPT</script></body></html>

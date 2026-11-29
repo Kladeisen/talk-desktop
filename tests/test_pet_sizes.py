@@ -130,7 +130,7 @@ def test_helper_resizes_the_pop_out_and_every_bot_window_and_resets_bot_spots_on
         def resize(self, size): calls.append(('bot', size))
         def place(self): calls.append(('place',))
     web = SimpleNamespace(evaluate_javascript=lambda *args: None, set_size_request=lambda w, h: calls.append(('main', w, h)))
-    namespace = dict(main_monitor=None, stopping=threading.Event(), web=web, win=SimpleNamespace(show_all=lambda: None, hide=lambda: None, resize=lambda w, h: None, get_window=lambda: None), bot_windows={}, BotWindow=Surface,
+    namespace = dict(main_monitor=None, transcript_window=None, stopping=threading.Event(), web=web, win=SimpleNamespace(show_all=lambda: None, hide=lambda: None, resize=lambda w, h: None, get_window=lambda: None), bot_windows={}, BotWindow=Surface,
                      json=json, send_bot=lambda value: None, ready=True, sprites={}, main_sprite=None, main_size=None, bot_reset=None,
                      scaled_window=platform.scaled_window, PET_BOX=(140, 80, 293.6, 246.4), keep_reachable=platform.keep_reachable, GtkLayerShell=None, Gdk=None)
     evaluate = helper_evaluate(namespace)
