@@ -23,4 +23,4 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''(^|/)tests/test_hermes_live\.py$''']
 regexTarget = "match"
-regexes = ['''^SECRET = "sk-proj-SECRETKEY1234567890"$''']
+regexes = ['''^SECRET = "sk[-]proj-SECRETKEY1234567890"$''']
