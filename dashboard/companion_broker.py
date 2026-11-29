@@ -63,6 +63,65 @@ def wayland_display():
     return ''
 
 
+HELPER_ENV_ALLOWED = {'HOME','USER','LOGNAME','LANG','LC_ALL','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','XDG_SESSION_TYPE','XAUTHORITY','GDK_SCALE','GDK_DPI_SCALE','GTK_THEME','XDG_DATA_DIRS','XDG_CONFIG_HOME','XDG_CACHE_HOME','HYPRLAND_INSTANCE_SIGNATURE'}
+POPOUT_HINT = "; shift-click the pet for Hermes' own pop-out"
+WINDOWS_NO_HELPER = 'No Windows desktop helper in this build yet'
+
+
+def windows_helper(root=None):
+    """Seam for the future Windows desktop helper: its launch argv, or None when none ships.
+
+    No Windows helper exists in this build, so this returns None and win32 reports
+    desktopWindows false. A later build returns the helper's argv here.
+    """
+    return None
+
+
+def helper_runtime(root=None, check=False):
+    """The one place that decides whether this backend can run a desktop pet helper.
+
+    Returns {'ok', 'reason', 'argv', 'env', 'runtime', 'platform'}. check=False is cheap (no subprocess)
+    and its reason is the capabilities wording; check=True also runs the helper's --check
+    and its reason is the pop-out (503) wording. argv/env are the launch argv and environment.
+    """
+    platform = sys.platform
+    root = Path(root) if root is not None else Path(__file__).resolve().parent.parent
+    def refuse(reason):
+        return {'ok': False, 'reason': reason, 'argv': None, 'env': None, 'runtime': '', 'platform': platform}
+    if platform == 'win32':
+        argv = windows_helper(root)
+        if not argv:
+            return refuse(WINDOWS_NO_HELPER + (POPOUT_HINT if check else ''))
+        return {'ok': True, 'reason': '', 'argv': list(argv), 'env': None, 'runtime': 'Windows desktop helper', 'platform': platform}
+    if not platform.startswith('linux'):
+        return refuse(f'Desktop pet windows are not supported on {platform} yet' + (POPOUT_HINT if check else ''))
+    display = wayland_display()
+    if not display:
+        return refuse('The pop-out pet currently requires Linux Wayland layer-shell' if check else 'Desktop pet windows need a Wayland layer-shell compositor')
+    helper = str(root/'companion'/'native_helper.py')
+    env = {k: v for k, v in os.environ.items() if k in HELPER_ENV_ALLOWED}
+    env.update({'PATH': '/usr/bin:/bin', 'GDK_BACKEND': 'wayland', 'WAYLAND_DISPLAY': display})
+    if not check:
+        if not os.path.exists('/usr/bin/python'):
+            return refuse('Desktop pet windows need the system Python with GTK')
+    else:
+        try:
+            result = subprocess.run(['/usr/bin/python', helper, '--check'], env=env, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return refuse('The pop-out pet requires system Python and the GTK runtime')
+        if result.returncode:
+            return refuse('Missing native runtime: python-gobject, gtk3, webkit2gtk-4.1, gtk-layer-shell')
+    return {'ok': True, 'reason': '', 'argv': ['/usr/bin/python', helper], 'env': env, 'runtime': 'GTK3/WebKit2/native Wayland', 'platform': platform}
+
+
+def helper_popen_options():
+    """Detach the helper from the backend's process group: a new session on POSIX,
+    a new process group on Windows."""
+    if os.name == 'nt':
+        return {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+    return {'start_new_session': True}
+
+
 def clean_label(value):
     """Same rule as petBotLabel in desktop/plugin.js: odd spaces become one space, other invisible
     or control characters go except the ZWJ and VS16 that join emoji; 40 code points at most."""
@@ -639,13 +698,8 @@ class Broker:
         """Whether this backend can open the plugin's own desktop pet windows."""
         # rendererHost: this build also hosts windows for a chat on ANOTHER connection, so a
         # renderer may claim with host 'renderer'. Older builds omit it and get the in-window pets.
-        if not sys.platform.startswith('linux'):
-            return {'desktopWindows': False, 'rendererHost': True, 'platform': sys.platform, 'reason': 'Desktop pet windows are Linux-only for now'}
-        if not wayland_display():
-            return {'desktopWindows': False, 'rendererHost': True, 'platform': sys.platform, 'reason': 'Desktop pet windows need a Wayland layer-shell compositor'}
-        if not os.path.exists('/usr/bin/python'):
-            return {'desktopWindows': False, 'rendererHost': True, 'platform': sys.platform, 'reason': 'Desktop pet windows need the system Python with GTK'}
-        return {'desktopWindows': True, 'rendererHost': True, 'platform': sys.platform, 'reason': ''}
+        probe = helper_runtime()  # cheap part only: no subprocess on this path
+        return {'desktopWindows': probe['ok'], 'rendererHost': True, 'platform': probe['platform'], 'reason': probe['reason']}
 
     def sprite_data(self, data):
         if not isinstance(data, dict) or set(data) != {'id'} or not isinstance(data['id'], str) or not re.fullmatch(r'[0-9a-f]{64}', data['id']):
@@ -668,22 +722,16 @@ class Broker:
                 report[name] = self.pet_source(self.bot_avatar(name))[0]
         return report
 
+    def helper_probe(self):
+        """The checked helper probe (argv, env, runtime label); 503 with its reason when it cannot run."""
+        probe = helper_runtime(self.root, check=True)
+        if not probe['ok']:
+            self.fail(503, probe['reason'])
+        return probe
+
     def runtime(self):
-        if not sys.platform.startswith('linux'):
-            self.fail(503,'Desktop pop-out windows are Linux-only for now; shift-click the pet for Hermes\' own pop-out')
-        display = wayland_display()
-        if not display:
-            self.fail(503,'The pop-out pet currently requires Linux Wayland layer-shell')
-        allowed={'HOME','USER','LOGNAME','LANG','LC_ALL','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','XDG_SESSION_TYPE','XAUTHORITY','GDK_SCALE','GDK_DPI_SCALE','GTK_THEME','XDG_DATA_DIRS','XDG_CONFIG_HOME','XDG_CACHE_HOME','HYPRLAND_INSTANCE_SIGNATURE'}
-        env={k:v for k,v in os.environ.items() if k in allowed}
-        env.update({'PATH':'/usr/bin:/bin','GDK_BACKEND':'wayland','WAYLAND_DISPLAY':display})
-        try:
-            check = subprocess.run(['/usr/bin/python',str(self.root/'companion'/'native_helper.py'),'--check'],env=env,capture_output=True,text=True,timeout=10)
-        except (OSError,subprocess.TimeoutExpired):
-            self.fail(503,'The pop-out pet requires system Python and the GTK runtime')
-        if check.returncode:
-            self.fail(503,'Missing native runtime: python-gobject, gtk3, webkit2gtk-4.1, gtk-layer-shell')
-        return env
+        """The helper's launch environment (see helper_probe)."""
+        return self.helper_probe()['env']
 
     def launch(self, data):
         with self.lock:
@@ -692,7 +740,7 @@ class Broker:
                 return {'running':True,'singleton':True}
             if not self.state:
                 self.fail(409,'Owner has not published presentation')
-            env = self.runtime()
+            probe = self.helper_probe()
             path = self.root/'data'/'companion.lock'
             path.parent.mkdir(exist_ok=True)
             fd = path.open('a')
@@ -742,14 +790,14 @@ class Broker:
                 self.server.daemon_threads=True
                 threading.Thread(target=self.server.serve_forever,daemon=True).start()
                 self.ready.clear()
-                self.child=subprocess.Popen(['/usr/bin/python',str(self.root/'companion'/'native_helper.py')],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env,start_new_session=True)
+                self.child=subprocess.Popen(probe['argv'],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=probe['env'],**helper_popen_options())
                 bootstrap={'url':f'http://127.0.0.1:{self.server.server_port}','token':self.view_token,'root':str(self.root)}
                 self.child.stdin.write((json.dumps(bootstrap)+'\n').encode());self.child.stdin.close()
                 if not self.ready.wait(5) or self.child.poll() is not None:
                     self.fail(503,'The pop-out pet failed to initialize its view')
                 self.owner['pulse']=self.clock()
                 threading.Thread(target=self.watch,args=(self.owner['generation'],),daemon=True).start()
-                return {'running':True,'ready':True,'runtime':'GTK3/WebKit2/native Wayland'}
+                return {'running':True,'ready':True,'runtime':probe['runtime']}
             except Exception:
                 self.close();raise
 
