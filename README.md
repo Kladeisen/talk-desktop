@@ -145,11 +145,11 @@ the Hermes Desktop app).
 # The installer scans community sources and BLOCKS this one by default
 # ("community source + caution verdict") - it launches subprocesses for the pet
 # windows and binds loopback ports. Read the scan output, then:
-hermes plugins install Kladeisen/hermes-desktop-pet-talk --force
+hermes plugins install Kladeisen/talk-desktop --force
 hermes plugins enable talk-desktop
 ```
 
-Verified verbatim on Hermes Agent 0.22.5: the install lands the whole tree in
+Verified verbatim on Hermes Agent 0.22.5 and again on 0.23.5 after the repo rename: the install lands the whole tree in
 `$HERMES_HOME/plugins/talk-desktop`, byte-identical to this repo, and `hermes plugins list` then
 shows `talk-desktop 0.3.1 · git`.
 
@@ -169,12 +169,12 @@ start, so: install, enable, then **restart Hermes Desktop**.
 Updates after the first install:
 
 ```bash
-hermes plugins update hermes-desktop-pet-talk
+hermes plugins update talk-desktop --force   # name = install folder; --force passes the same scan caution
 # or pin/reinstall explicitly:
-hermes plugins install Kladeisen/hermes-desktop-pet-talk --force -f
+hermes plugins install Kladeisen/talk-desktop --force -f
 ```
 
-Pin a known-good revision with `hermes plugins install Kladeisen/hermes-desktop-pet-talk --ref <40-char-sha>`.
+Pin a known-good revision with `hermes plugins install Kladeisen/talk-desktop --ref <40-char-sha>`.
 
 This repo is **not in the curated plugin catalog**. The catalog entry named `hermes-live-voice` is the
 [upstream project](https://github.com/Synero/hermes-live-voice); installing that name gives you
@@ -182,7 +182,7 @@ upstream, not this build.
 
 ### Install checklist
 
-1. `hermes plugins install Kladeisen/hermes-desktop-pet-talk --force` — the community-source
+1. `hermes plugins install Kladeisen/talk-desktop --force` — the community-source
    scan blocks this one by default; read its output first (the note above explains why).
 2. `hermes plugins enable talk-desktop`.
 3. **Pick a pet mascot** — `hermes pets`, or Desktop → Settings → pet. This plugin ships no
@@ -197,7 +197,7 @@ upstream, not this build.
 
 ```bash
 # 1) Drop the repo into your Hermes plugins directory:
-cp -r hermes-desktop-pet-talk "$HERMES_HOME/plugins/talk-desktop"     # default: ~/.hermes/plugins/talk-desktop
+cp -r talk-desktop "$HERMES_HOME/plugins/talk-desktop"     # default: ~/.hermes/plugins/talk-desktop
 
 # 2) Enable the backend plugin (config.yaml → plugins.enabled) and restart the dashboard.
 ```
