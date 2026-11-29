@@ -2,7 +2,7 @@
 // OpenAI Realtime (gpt-realtime-2.1, stored as 'hermes') and Hermes Live (Hermes' own GPT-Live) as alternatives.
 // No floating window: button + button popover.
 // v21: follow-window bot selection, hardened delegation, microphone test, iMessage-style transcript bubbles.
-// Config: gear beside the mic → native Desktop Popover (its own portal, no clipping) with native Selects.
+// Config: the status-bar 🐾 Pets & voice popover (its own portal, no clipping) with native Selects.
 // Waveform: bars react to real WebAudio spectrum + WebRTC getStats level fallback — never random.
 // Live: navy circle, soft blue ring; hover → red (hang up). Loading: rotating blue ring.
 // Live transcript (oai-events channel), voice tools (/tool relay), Codex usage in settings.
@@ -1808,7 +1808,9 @@ async function _pvGenerate(ctx, { engine, voice, profile, micId, outId }) {
   return url
 }
 
-// ── Settings form (shared by Popover / widget / pane) ─────────────────────
+// ── Settings form: the lower part of the 🐾 Pets & voice panel ─────────────
+// Chat handoff toggles (end of the Voice section), then Audio, then Account. Rendered only while the
+// panel is open, so device, session and usage reads happen then and stop when it closes.
 
 function ConfigForm({ ctx, dense = false }) {
   const [micId, setMicId] = useState(() => ctx.storage.get(KEY_MIC) || '')
@@ -1820,12 +1822,8 @@ function ConfigForm({ ctx, dense = false }) {
   const micTestRef = useRef(null)
   const micTestSerial = useRef(0)
   const [devs, setDevs] = useState({ mics: [], outs: [] })
-  const [info, setInfo] = useState(null)
 
   useEffect(() => {
-    ctx.rest('/status', { timeoutMs: 20000 })
-      .then(r => setInfo(r))
-      .catch(e => setInfo({ error: String(e?.message || e).slice(0, 100) }))
     navigator.mediaDevices?.enumerateDevices?.()
       .then(list => setDevs({ mics: list.filter(d => d.kind === 'audioinput'), outs: list.filter(d => d.kind === 'audiooutput') }))
       .catch(() => {})
@@ -1897,18 +1895,10 @@ function ConfigForm({ ctx, dense = false }) {
     }
   }
 
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', width: '100%' }, children: [
-    jsxs('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }, children: [
-      jsx('div', { style: { fontSize: 13, fontWeight: 700, color: 'var(--foreground, #18181b)' }, children: 'Live Voice' }),
-      info && jsx('div', {
-        style: { fontSize: 10.5, fontWeight: 600, color: info.error ? '#dc2626' : '#3b82f6' },
-        children: info.error ? 'no host' : 'connected'
-      })
-    ] }),
-    // The call speaks as the pet's linked chat; the pet's chat button links the chat in front of you.
-    jsx('div', { style: { fontSize: 11.5, lineHeight: 1.3, marginBottom: 10 }, children: "Voice talks to the pet's linked chat. Press the pet's chat button to link the chat you're in." }),
-    // The engine and voice live in the status-bar panel now (same keys); each setting has one place.
-    jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary, #a1a1aa)', marginBottom: 10 }, children: 'Voice engine and voice moved to the \u{1F43E} button in the status bar.' }),
+  const divider = jsx('div', { style: { borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', margin: '10px 0 8px' } })
+  const heading = text => jsx('div', { style: { fontSize: 11.5, fontWeight: 600, marginBottom: 6 }, children: text })
+
+  return jsxs('div', { 'data-talk-config': '', style: { display: 'flex', flexDirection: 'column', width: '100%' }, children: [
     jsxs('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 10 }, children: [
       jsx(Switch, { checked: chatWork, onCheckedChange: v => setChatWork(!!v) }),
       jsxs('div', { style: { fontSize: 11.5, lineHeight: 1.3 }, children: [
@@ -1923,8 +1913,8 @@ function ConfigForm({ ctx, dense = false }) {
         jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary, #a1a1aa)' }, children: 'Ask for spoken approval before handing over a task. Applies to new calls.' }),
       ] })
     ] }),
-    jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary, #a1a1aa)', marginBottom: 10 }, children: 'Pet settings moved to the \u{1F43E} button in the status bar.' }),
-    jsx('div', { style: { ...label, marginTop: 6, marginBottom: 6, borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', paddingTop: 8 }, children: 'Audio' }),
+    divider,
+    heading('Audio'),
     jsxs('div', { style: field, children: [
       jsx('div', { style: label, children: 'Microphone' }),
       jsxs(Select, { value: micId || SENTINEL_DEFAULT, onValueChange: pick(micId, setMicId), children: [
@@ -1959,7 +1949,9 @@ function ConfigForm({ ctx, dense = false }) {
       ] })
     ] }),
     devs.mics.length === 0 && jsx('div', { style: { fontSize: 10.5, color: 'var(--ui-text-tertiary, #a1a1aa)', lineHeight: 1.4 }, children: 'Devices appear after granting the microphone the first time.' }),
-    jsx('div', { style: { borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', marginTop: 6, paddingTop: 8 }, children: jsx(CodexSection, { ctx }) })
+    divider,
+    heading('Account'),
+    jsx(CodexSection, { ctx })
   ] })
 }
 
@@ -2205,17 +2197,6 @@ function MicOffIcon({ size = 15, color = 'currentColor' }) {
   })
 }
 
-function GearIcon({ size = 12, color = 'currentColor' }) {
-  return jsx('svg', {
-    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-    stroke: color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
-    children: [
-      jsx('circle', { cx: 12, cy: 12, r: 3 }),
-      jsx('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z' })
-    ]
-  })
-}
-
 // ── Composer button ──────────────────────────────────────────────────────
 
 function TrIcon({ size = 13, color = 'currentColor' }) {
@@ -2250,46 +2231,56 @@ function LivePanel() {
   ] })
 }
 
+// One start/stop path for every call button (the composer toggle and the Pets & voice panel).
+async function toggleLiveCall(setBusy) {
+  setBusy(true)
+  try { await liveController?.action({ action: bus.live || liveController?.snapshot().lifecycle === 'connecting' ? 'stop' : 'start' }) }
+  catch { /* The persistent controller publishes the recoverable error. */ }
+  finally { setBusy(false) }
+}
+function liveConnecting(s, busy) { return busy || (s.live && s.stage !== 'connected' && s.stage !== 'error' && s.stage !== 'failed') }
+
+// Top of the panel's Voice section: heading with the host status, the call button, the linked-chat note.
+// Rendered inside the open panel only, so /status is read while it is open and never in the background.
+function VoiceCallControls({ ctx }) {
+  const s = useLiveState()
+  const [busy, setBusy] = useState(false)
+  const [info, setInfo] = useState(null)
+  useEffect(() => {
+    let alive = true
+    Promise.resolve().then(() => ctx.rest('/status', { timeoutMs: 20000 }))
+      .then(r => { if (alive) setInfo(r) })
+      .catch(e => { if (alive) setInfo({ error: String(e?.message || e).slice(0, 100) }) })
+    return () => { alive = false }
+  }, [])
+  const connecting = liveConnecting(s, busy)
+  // Both call paths publish { live: true, stage: 'offering' } while negotiating: that is Connecting…, not Hang up.
+  const negotiating = liveConnecting(s, false)
+  const label = negotiating ? 'Connecting…' : (s.live ? 'Hang up' : (busy ? 'Connecting…' : 'Start Live Voice'))
+  return jsxs('div', { 'data-talk-voice-call': '', style: { display: 'flex', flexDirection: 'column' }, children: [
+    jsxs('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }, children: [
+      jsx('div', { style: { fontSize: 11.5, fontWeight: 600 }, children: 'Voice' }),
+      info && jsx('div', { 'data-talk-voice-host': '', style: { fontSize: 10.5, fontWeight: 600, color: info.error ? '#dc2626' : '#3b82f6' }, children: info.error ? 'no host' : 'connected' })
+    ] }),
+    jsx(Button, { disabled: connecting, onClick: () => toggleLiveCall(setBusy), style: { width: '100%', marginBottom: 8 }, children: label }),
+    // The call speaks as the pet's linked chat; the pet's chat button links the chat in front of you.
+    jsx('div', { style: { fontSize: 11.5, lineHeight: 1.3, marginBottom: 10 }, children: "Voice talks to the pet's linked chat. Press the pet's chat button to link the chat you're in." })
+  ] })
+}
+
 function ComposerLiveButton({ ctx }) {
   const s = useLiveState()
   const [busy, setBusy] = useState(false)
-  const [cfg, setCfg] = useState(false)
-  useEffect(() => {
-    const open = () => setCfg(true)
-    window.addEventListener('talk-desktop:open-controls', open)
-    return () => window.removeEventListener('talk-desktop:open-controls', open)
-  }, [])
   const [micHover, setMicHover] = useState(false)
   const [muteHover, setMuteHover] = useState(false)
-  const [gearHover, setGearHover] = useState(false)
   const [trHover, setTrHover] = useState(false)
   const [showTr, setShowTr] = useState(false)
-  const btnRef = useRef(null)
 
-  // Right-click bonus: if the app does not intercept it above, open settings.
-  useEffect(() => {
-    const h = e => {
-      const el = btnRef.current
-      if (!el) return
-      const wrap = el.parentElement
-      if (!wrap || !wrap.contains(e.target)) return
-      e.preventDefault(); e.stopPropagation()
-      setCfg(x => !x)
-    }
-    document.addEventListener('contextmenu', h, true)
-    return () => document.removeEventListener('contextmenu', h, true)
-  }, [])
-
-  const toggle = async () => {
-    setBusy(true)
-    try { await liveController?.action({ action: bus.live || liveController?.snapshot().lifecycle === 'connecting' ? 'stop' : 'start' }) }
-    catch { /* The persistent controller publishes the recoverable error. */ }
-    finally { setBusy(false) }
-  }
+  const toggle = () => toggleLiveCall(setBusy)
 
   const live = s.live && s.stage === 'connected'
   useEffect(() => { if (!s.live && !transcript.length && showTr) setShowTr(false) }, [s.live, s.transcriptRev, showTr])
-  const connecting = busy || (s.live && s.stage !== 'connected' && s.stage !== 'error' && s.stage !== 'failed')
+  const connecting = liveConnecting(s, busy)
   const cs = 'var(--composer-control-size, 30px)'
 
   return jsxs('span', {
@@ -2297,7 +2288,6 @@ function ComposerLiveButton({ ctx }) {
     style: { display: 'inline-flex', alignItems: 'center', gap: 3 },
     children: [
       jsx('button', {
-        ref: btnRef,
         type: 'button',
         'data-context-menu-skip': 'true',
         title: live ? 'Hang up Live Voice' : 'Live Voice — click to talk',
@@ -2378,44 +2368,6 @@ function ComposerLiveButton({ ctx }) {
             jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 320 },
               onFocusOutside: e => { try { e.preventDefault() } catch {} },
               children: jsx(LivePanel, {}) })
-          ]
-        })
-      }),
-      jsx('span', {
-        'data-context-menu-skip': 'true',
-        style: { display: 'inline-flex', alignItems: 'center' },
-        children: jsx(Popover, {
-          open: cfg,
-          onOpenChange: setCfg,
-          children: [
-            jsx(PopoverTrigger, { asChild: true, children: jsx('button', {
-              type: 'button',
-              'data-context-menu-skip': 'true',
-              title: 'Live Voice: microphone, output, chat handoff',
-              'data-talk-live-gear': '',
-              onMouseEnter: () => setGearHover(true),
-              onMouseLeave: () => setGearHover(false),
-              style: {
-                width: 22, height: 22, borderRadius: '50%', padding: 0, border: 'none', cursor: 'pointer',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                background: (gearHover || cfg) ? 'var(--chrome-action-hover, rgba(0,0,0,0.08))' : 'transparent',
-                color: (gearHover || cfg) ? '#3b82f6' : 'var(--ui-text-tertiary, #71717a)',
-                opacity: (gearHover || cfg) ? 1 : 0.6,
-                transform: gearHover ? 'scale(1.12)' : 'scale(1)',
-                transition: 'opacity 140ms, background 140ms, color 140ms, transform 140ms'
-              },
-              children: jsx(GearIcon, { size: 12 })
-            }) }),
-            jsx(PopoverContent, {
-              side: 'top', align: 'end', sideOffset: 8,
-              style: { width: 300 },
-              onFocusOutside: e => { try { e.preventDefault() } catch {} },
-              children: jsxs('div', { children: [
-                jsx(Button, { disabled: connecting, onClick: toggle, style: { width: '100%', marginBottom: 8 }, children: s.live ? 'Hang up' : (connecting ? 'Connecting…' : 'Start Live Voice') }, 'call'),
-                live && jsx(Button, { onClick: () => { try { window.__talkLiveHandle?.toggleMute() } catch {} }, style: { width: '100%', marginBottom: 8 }, children: s.muted ? 'Unmute microphone' : 'Mute microphone' }, 'mute'),
-                jsx(ConfigForm, { ctx }, 'config')
-              ] })
-            })
           ]
         })
       }),
@@ -4223,7 +4175,7 @@ function PetsPanel({ ctx }) {
       if (current()) { mainToggle.current.pending = false; setToggleBusy(false) }
     }
   }
-  // Moved here from the voice gear: same keys, same effects.
+  // Bot pet settings: same keys, same effects as when they lived in the old composer settings.
   const [botPlace, setBotPlace] = useState(() => ctx.storage.get(KEY_BOT_PLACE) || 'auto')
   const [botLines, setBotLines] = useState(() => ctx.storage.get(KEY_BOT_LINES) === '1')
   const [narrate, setNarrate] = useState(() => (ctx.storage.get(KEY_NARRATE) || '1') !== '0')
@@ -4236,7 +4188,7 @@ function PetsPanel({ ctx }) {
     if (!['auto', 'desktop', 'inapp'].includes(value)) return
     setBotPlace(value); ctx.storage.set(KEY_BOT_PLACE, value); void petCompanion.syncBots?.()
   }
-  // Voice engine and voice, moved here from the voice gear: same keys, read at the next call's start.
+  // Voice engine and voice: same keys, read at the next call's start.
   const [engine, setEngine] = useState(() => ctx.storage.get(KEY_ENGINE) || 'codex')
   const [voice, setVoice] = useState(() => ctx.storage.get(KEY_VOICE) || '')
   const [liveStatus, setLiveStatus] = useState(null)  // Hermes' own answer: available, reason, voice. Never a key.
@@ -4284,10 +4236,10 @@ function PetsPanel({ ctx }) {
   ] })
   return jsx('span', { 'data-context-menu-skip': 'true', style: { display: 'inline-flex', alignItems: 'center' }, children: jsx(Popover, { open, onOpenChange: setOpen, children: [
     jsx(PopoverTrigger, { asChild: true, children: jsx('button', { type: 'button', 'data-talk-pets': '', 'data-context-menu-skip': 'true', 'aria-label': 'Pets & voice',
-      title: 'Pets & voice \u2014 pet ' + sizes.pet + '%, bot pets ' + sizes.bots + '%. Sizes and settings.',
+      title: 'Pets & voice \u2014 pet ' + sizes.pet + '%, bot pets ' + sizes.bots + '%. Pets, voice, audio and account settings.',
       style: { border: 'none', background: open ? 'var(--chrome-action-hover, rgba(0,0,0,0.08))' : 'transparent', color: 'var(--ui-text-tertiary, #71717a)', cursor: 'pointer', fontSize: 11, padding: '1px 6px', borderRadius: 6, fontVariantNumeric: 'tabular-nums' },
       children: '\u{1F43E} Pets & voice' }) }),
-    jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 290, maxHeight: 'var(--radix-popover-content-available-height)', overflowY: 'auto' }, children: jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
+    jsx(PopoverContent, { side: 'top', align: 'end', sideOffset: 8, style: { width: 300, maxHeight: 'var(--radix-popover-content-available-height)', overflowY: 'auto' }, children: jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
       jsx('div', { style: { fontSize: 13, fontWeight: 700, marginBottom: 10, color: 'var(--foreground, #18181b)' }, children: 'Pets & voice' }),
       toggle('Show Hermes pet', !petOwnerConn ? 'Connect to Hermes to change its pet.' : !ownerHere ? 'Switch to the ' + petOwner + ' profile to change its pet.' : toggleBusy ? 'Updating Hermes pet…' : 'Same as Hermes Settings. Bot pets, pop-out and voice are separate.', mainOut === true, chooseMainPet, !ownerHere || !petOwnerConn || mainOut === null || toggleBusy),
       toggleErr && jsx('div', { role: 'alert', style: { fontSize: 10.5, color: 'var(--destructive, var(--foreground))', marginBottom: 8 }, children: toggleErr }),
@@ -4321,7 +4273,9 @@ function PetsPanel({ ctx }) {
         v => { setNarrate(!!v); ctx.storage.set(KEY_NARRATE, v ? '1' : '0') }),
       jsx(Button, { variant: 'secondary', size: 'sm', disabled: !botsShowing, onClick: () => { void petCompanion.resetBots?.() }, children: 'Reset bot positions' }),
       jsx('div', { style: { borderTop: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.25))', margin: '10px 0 8px' } }),
-      jsx('div', { style: { fontSize: 11.5, fontWeight: 600, marginBottom: 6 }, children: 'Voice' }),
+      // Voice: call status, the call button and the linked-chat note, then engine and voice, then the
+      // chat handoff toggles. Audio and Account follow.
+      jsx(VoiceCallControls, { ctx }),
       jsxs(Select, { value: engine, onValueChange: chooseEngine, children: [
         jsx(SelectTrigger, { style: { width: '100%' }, 'aria-label': 'Voice engine', children: jsx(SelectValue, {}) }),
         jsxs(SelectContent, { children: [
@@ -4354,7 +4308,8 @@ function PetsPanel({ ctx }) {
           jsx(SelectTrigger, { style: { width: '100%' }, 'aria-label': 'Voice', children: jsx(SelectValue, {}) }),
           jsx(SelectContent, { children: (engine === 'codex' ? V3_VOICES : engine === 'grok' ? GROK_VOICES : engine === 'gemini' ? GEMINI_VOICES : VOICES).map(v => jsx(SelectItem, { value: v, children: v }, v)) })
         ] }),
-      jsx('div', { style: { ...muted, marginTop: 4 }, children: 'Applies to the next call.' })
+      jsx('div', { style: { ...muted, marginTop: 4, marginBottom: 10 }, children: 'Applies to the next call.' }),
+      jsx(ConfigForm, { ctx })
     ] }) })
   ] }) })
 }
