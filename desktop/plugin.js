@@ -2139,7 +2139,7 @@ function ConfigForm({ ctx, engine = '' }) {
 }
 
 // Codex Live without a ChatGPT session: one quiet line in the Voice section with a Sign in action, and
-// the device-code steps while a sign-in waits. Nothing when a session (or an API key) is in place.
+// the device-code steps while a sign-in waits. Nothing once a ChatGPT session exists, key or not.
 function CodexSection({ ctx }) {
   const [st, setSt] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -2175,11 +2175,12 @@ function CodexSection({ ctx }) {
   if (!st || st.error) return null
   const pending = st.login && st.login.status === 'pending'
   const loginErr = st.login && st.login.status === 'error' ? (st.login.message || '') : ''
-  const doneMsg = st.login && st.login.status === 'done' ? (st.login.message || 'Signed in') : ''
-  const active = st.lane === 'codex-oauth' && (st.codexOauth === 'valid' || st.codexOauth === 'expired')
-  const apiKey = st.lane === 'configured' || st.lane === 'env'
-  const noSession = !pending && !active && !apiKey
-  if (!pending && !noSession && !loginErr && !localMsg && !doneMsg) return null
+  // The session is the server's Codex OAuth state, reported apart from the winning credential lane: an
+  // API key is not a ChatGPT session. A usable session (valid, or expired and refreshable) hides the
+  // recovery UI, including a lingering "Signed in" or an old login error; a waiting sign-in stays.
+  const hasSession = st.codexOauth === 'valid' || st.codexOauth === 'expired'
+  if (hasSession && !pending) return null
+  const noSession = !pending
   const line = { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, fontSize: 10.5, lineHeight: 1.5, color: TP_MUTED }
   return jsxs('div', { 'data-talk-codex-signin': '', style: { margin: '0 0 6px' }, children: [
     noSession && jsxs('div', { style: line, children: [
@@ -2204,7 +2205,6 @@ function CodexSection({ ctx }) {
         jsxs('span', { style: { display: 'inline-flex', gap: 10 }, children: [tpAct('Restart', start, { disabled: busy }), tpAct('Cancel', cancel, { disabled: busy })] })
       ] })
     ] }),
-    doneMsg && !noSession && tpNote(doneMsg),
     loginErr && tpAlert(loginErr),
     localMsg && tpAlert(localMsg)
   ] })
@@ -4506,9 +4506,24 @@ function PetsPanel({ ctx }) {
     ? ["Pop-out isn't available on this system", 'Desktop windows are not available on this system, so bot pets appear inside Hermes.']
     : null
   const windowWhy = placeHint ? placeHint[0] : 'Desktop windows'
+  // Radio-group keyboard model: one tab stop (the checked option, or the first enabled one); arrow keys
+  // and Home/End move and select, skipping a disabled Window; Space/Enter on a button select it.
+  const segOrder = noDesktopWindows ? ['auto', 'inapp'] : ['auto', 'desktop', 'inapp']
+  const segStop = segOrder.includes(placeShown) ? placeShown : segOrder[0]
+  const segKey = e => {
+    const steps = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 'first', End: 'last' }
+    if (!(e.key in steps)) return
+    e.preventDefault()
+    const step = steps[e.key]
+    const at = segOrder.indexOf(segStop)
+    const next = step === 'first' ? segOrder[0] : step === 'last' ? segOrder[segOrder.length - 1] : segOrder[(at + step + segOrder.length) % segOrder.length]
+    const el = e.currentTarget.querySelector('[data-place="' + next + '"]')
+    if (el) el.focus()
+    if (next !== placeShown) chooseBotPlace(next)
+  }
   const seg = (value, label, title, disabled = false) => jsx('button', { type: 'button', role: 'radio', 'data-place': value, 'aria-checked': placeShown === value, disabled, title,
-    onClick: () => chooseBotPlace(value), children: label })
-  const placeRow = tpRow('Show in', jsxs('div', { className: 'tp-seg', role: 'radiogroup', 'aria-label': 'Where bot pets appear', children: [
+    tabIndex: !disabled && value === segStop ? 0 : -1, onClick: () => chooseBotPlace(value), children: label })
+  const placeRow = tpRow('Show in', jsxs('div', { className: 'tp-seg', role: 'radiogroup', 'aria-label': 'Where bot pets appear', onKeyDown: segKey, children: [
     seg('auto', 'Auto', 'Automatic uses desktop windows where this system supports them, otherwise inside Hermes.'),
     seg('desktop', 'Window', noDesktopWindows ? windowWhy : 'Desktop windows', noDesktopWindows),
     seg('inapp', 'Hermes', 'Inside Hermes')

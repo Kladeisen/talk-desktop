@@ -264,6 +264,59 @@ test('(c) the Show in segment writes the same values the dropdown wrote (auto, d
   } finally { await h.cleanup() }
 })
 
+// Keyboard: a radio group with one tab stop; the arrow keys plus Home and End move focus and select
+// (stored as clicks are).
+const radios = group => [...group.querySelectorAll('[role="radio"]')]
+const key = (h, el, k) => h.flush(() => el.dispatchEvent(new h.w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })), 20)
+const stops = group => radios(group).filter(b => b.tabIndex === 0).map(b => b.dataset.place)
+
+test('(c) Show in keyboard: one tab stop, arrows and Home/End select and store, focus follows', async () => {
+  const h = await setup()
+  try {
+    await h.open()
+    const group = h.pop().querySelector('[role="radiogroup"][aria-label="Where bot pets appear"]')
+    assert.deepEqual(stops(group), ['auto'], 'single tab stop on the checked option')
+    group.querySelector('[data-place="auto"]').focus()
+    for (const [k, want] of [['ArrowRight', 'desktop'], ['ArrowDown', 'inapp'], ['ArrowRight', 'auto'], ['ArrowLeft', 'inapp'], ['ArrowUp', 'desktop'], ['Home', 'auto'], ['End', 'inapp']]) {
+      await key(h, h.w.document.activeElement, k)
+      assert.equal(h.w.document.activeElement.dataset.place, want, k + ' moves focus')
+      assert.equal(group.querySelector('[aria-checked="true"]').dataset.place, want, k + ' selects')
+      assert.equal(h.storage.get('botPlacement.v1'), want, k + ' stores the same value a click stores')
+      assert.deepEqual(stops(group), [want], 'the tab stop follows the selection')
+    }
+    // Other keys are left alone.
+    const ev = new h.w.KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
+    await h.flush(() => h.w.document.activeElement.dispatchEvent(ev), 10)
+    assert.equal(ev.defaultPrevented, false)
+    assert.equal(h.storage.get('botPlacement.v1'), 'inapp')
+  } finally { await h.cleanup() }
+})
+
+test('(c) Show in keyboard skips a disabled Window', async () => {
+  const caps = { desktopWindows: false, rendererHost: true, platform: 'linux', reason: WAYLAND }
+  const h = await setup({ connection: 'remote-host', hostCapabilities: caps, store: { 'botPlacement.v1': 'auto' } })
+  try {
+    await h.open()
+    const group = h.pop().querySelector('[role="radiogroup"]')
+    assert.equal(group.querySelector('[data-place="desktop"]').disabled, true)
+    assert.equal(group.querySelector('[data-place="desktop"]').tabIndex, -1, 'disabled Window is never a tab stop')
+    group.querySelector('[data-place="auto"]').focus()
+    for (const [k, want] of [['ArrowRight', 'inapp'], ['ArrowRight', 'auto'], ['ArrowLeft', 'inapp'], ['Home', 'auto'], ['End', 'inapp']]) {
+      await key(h, h.w.document.activeElement, k)
+      assert.equal(h.w.document.activeElement.dataset.place, want, k + ' skips Window')
+      assert.equal(h.storage.get('botPlacement.v1'), want)
+    }
+    assert.ok(!radios(group).some(b => b.dataset.place === 'desktop' && b.getAttribute('aria-checked') === 'true'))
+  } finally { await h.cleanup() }
+  // A stored desktop choice shown as Hermes: the tab stop is Hermes, and storage is not rewritten by focus.
+  const h2 = await setup({ connection: 'remote-host', hostCapabilities: caps, store: { 'botPlacement.v1': 'desktop' } })
+  try {
+    await h2.open()
+    assert.deepEqual(stops(h2.pop().querySelector('[role="radiogroup"]')), ['inapp'])
+    assert.equal(h2.storage.get('botPlacement.v1'), 'desktop')
+  } finally { await h2.cleanup() }
+})
+
 test('(c)(d)(f) restore unavailable with a reason: Window disabled with the reason as tooltip, both reasons shown quietly', async () => {
   const caps = { desktopWindows: false, rendererHost: true, platform: 'linux', reason: WAYLAND }
   const h = await setup({ connection: 'remote-host', hostCapabilities: caps, store: { 'teardown.v1': TEARDOWN, 'botPlacement.v1': 'desktop' } })
@@ -344,14 +397,54 @@ test('(d) Codex Live signed out: one quiet Sign in line in Voice; the device-cod
       assert.ok(flow.includes(part), 'device-code flow: ' + part)
     assert.deepEqual(colourGuard(h, { live: false }).problems, [])
   } finally { await h.cleanup() }
-  // Another engine, or a session in place: no line, and no Codex status read for it.
-  for (const [store, reply] of [[{ 'engine.v1': 'hermes' }, { lane: 'none' }], [{}, { lane: 'codex-oauth', codexOauth: 'valid' }], [{}, { lane: 'env' }]]) {
+  // Another engine, or a ChatGPT session in place (with or without a key winning the lane): no line, and
+  // no Codex status read for another engine.
+  for (const [store, reply] of [[{ 'engine.v1': 'hermes' }, { lane: 'none', codexOauth: 'missing' }], [{}, { lane: 'codex-oauth', codexOauth: 'valid' }],
+    [{}, { lane: 'codex-oauth', codexOauth: 'expired' }], [{}, { lane: 'env', codexOauth: 'valid' }], [{}, { lane: 'configured', codexOauth: 'valid' }]]) {
     const other = await setup({ store, rest: { '/codex/status': reply } })
     try {
       await other.open()
       assert.equal(other.pop().querySelector('[data-talk-codex-signin]'), null)
       if (store['engine.v1']) assert.ok(!other.calls.some(c => c.path === '/codex/status'), 'only read for Codex Live')
     } finally { await other.cleanup() }
+  }
+})
+
+test('(d) Codex Live with an API key but no ChatGPT OAuth still offers Sign in (a key is not a session)', async () => {
+  for (const lane of ['env', 'configured']) for (const codexOauth of ['missing', 'invalid', undefined]) {
+    const h = await setup({ rest: { '/codex/status': { ok: true, configured: true, lane, codexOauth } } })
+    try {
+      await h.open()
+      const line = h.pop().querySelector('[data-talk-section="voice"] [data-talk-codex-signin]')
+      assert.ok(line, `Sign in line for lane ${lane}, codexOauth ${codexOauth}`)
+      assert.match(line.textContent, /^No ChatGPT session for Codex LiveSign in$/)
+      assert.ok([...line.querySelectorAll('button')].some(b => b.textContent === 'Sign in'))
+    } finally { await h.cleanup() }
+  }
+})
+
+test('(d) once sign-in succeeds the recovery UI goes away: no lingering "Signed in", no old error', async () => {
+  let status = { lane: 'env', codexOauth: 'missing' }
+  const h = await setup({ rest: { '/codex/status': () => status, '/codex/login/start': () => { status = { lane: 'env', codexOauth: 'missing', login: { status: 'pending', code: 'ABCD-1234', url: 'https://auth.openai.com/codex/device' } }; return { ok: true } } } })
+  try {
+    await h.open()
+    const signIn = [...h.pop().querySelectorAll('[data-talk-codex-signin] button')].find(b => b.textContent === 'Sign in')
+    await h.flush(() => signIn.click(), 800)
+    assert.ok(h.pop().querySelector('[data-talk-codex-signin]').textContent.includes('ABCD-1234'), 'device-code steps while it waits')
+    // The server finishes the login (picked up by the pending poll): a valid session plus a done message.
+    status = { lane: 'env', codexOauth: 'valid', login: { status: 'done', message: 'Signed in as user' } }
+    await h.flush(null, 2700)
+    assert.equal(h.pop().querySelector('[data-talk-codex-signin]'), null, 'no recovery UI once signed in')
+    assert.ok(!h.pop().textContent.includes('Signed in as user'), 'no lingering done message')
+  } finally { await h.cleanup() }
+  // Opened later with a session and a leftover login message from the server: nothing either.
+  for (const login of [{ status: 'done', message: 'Signed in as user' }, { status: 'error', message: 'old failure' }]) {
+    const later = await setup({ rest: { '/codex/status': { lane: 'configured', codexOauth: 'expired', login } } })
+    try {
+      await later.open()
+      assert.equal(later.pop().querySelector('[data-talk-codex-signin]'), null, login.status)
+      assert.ok(!later.pop().textContent.includes(login.message))
+    } finally { await later.cleanup() }
   }
 })
 
