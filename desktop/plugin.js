@@ -3207,7 +3207,15 @@ function petQuickReply(bubble, { send, keyboard = () => {}, repaint = () => {} }
       if (e.key === 'Escape') { e.preventDefault(); close() }
       else if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); const text = input.value.trim(); close(); if (text) send(text) }
     })
-    input.addEventListener('blur', () => setTimeout(close, 0))
+    // Windows: activating the pop-out moves focus from the page to its host window for a moment,
+    // which blurs the field right after it opens. A blur that only left the page (no new focus
+    // inside it) within the first second is that handover, not the user leaving: keep the field
+    // and refocus it when the page gets focus back.
+    const opened = Date.now()
+    input.addEventListener('blur', () => setTimeout(() => {
+      if (input && !document.hasFocus() && Date.now() - opened < 1000) { window.addEventListener('focus', () => input?.focus(), { once: true }); return }
+      close()
+    }, 0))
     input.addEventListener('pointerdown', e => e.stopPropagation())
     input.focus()
     repaint()
