@@ -196,6 +196,25 @@ def local_sheet(folder, avatar_pixels):
     return None
 
 
+def _pet_block(text):
+    """Last-resort reader for ``display.pet.{enabled,slug}`` when no YAML library imports."""
+    pet, path = {}, []
+    for line in text.splitlines():
+        stripped = line.split(' #', 1)[0].rstrip()
+        if not stripped.strip() or stripped.lstrip().startswith(('#', '-')):
+            continue
+        indent = len(stripped) - len(stripped.lstrip(' '))
+        key, sep, value = stripped.strip().partition(':')
+        if not sep:
+            continue
+        path = [(i, k) for i, k in path if i < indent] + [(indent, key.strip())]
+        names = [k for _, k in path]
+        value = value.strip().strip('\'"')
+        if names[:2] == ['display', 'pet'] and len(names) == 3 and names[2] in ('enabled', 'slug'):
+            pet[names[2]] = (value.lower() == 'true') if names[2] == 'enabled' else value
+    return {'display': {'pet': pet}}
+
+
 def _pet_config(home):
     """(enabled, slug) from ``display.pet`` in this profile's config.yaml."""
     try:
@@ -206,10 +225,21 @@ def _pet_config(home):
     if not data or len(data) > 1048576:
         return False, ''
     try:
-        import yaml
-        config = yaml.safe_load(data.decode('utf-8-sig')) or {}
-    except Exception:
+        text = data.decode('utf-8-sig')
+    except UnicodeDecodeError:
         return False, ''
+    config = None
+    # PyYAML is absent from Hermes' bundled Windows Python; core reads config via hermes_yaml.
+    for module in ('yaml', 'hermes_yaml'):
+        try:
+            config = __import__(module).safe_load(text) or {}
+            break
+        except ImportError:
+            continue
+        except Exception:
+            return False, ''
+    if config is None:
+        config = _pet_block(text)
     pet = ((config.get('display') or {}).get('pet') or {}) if isinstance(config, dict) else {}
     if not isinstance(pet, dict):
         return False, ''
