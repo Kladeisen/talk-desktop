@@ -79,3 +79,19 @@ def test_describe_sheet_reports_the_highest_visible_pixel_for_bubble_placement()
     buf = io.BytesIO(); sheet.save(buf, format='WEBP', lossless=True)
     pet = gallery.describe_sheet(buf.getvalue(), first)
     assert pet['top'] == 31 and pet['counts'] == [4] * 9
+
+
+@pytest.mark.parametrize('blocked', [(), ('yaml',), ('yaml', 'hermes_yaml')])
+def test_configured_pet_wins_without_pyyaml(tmp_path, monkeypatch, blocked):
+    """Hermes' bundled Windows Python has no PyYAML: the configured pet must still win over A-Z."""
+    import sys
+    for name in blocked:
+        monkeypatch.setitem(sys.modules, name, None)  # import raises ImportError
+    (tmp_path/'config.yaml').write_text(
+        'display:\n  compact: false\n  pet:\n    enabled: true  # on\n    slug: "lucifer"\n    scale: 0.33\n'
+        'other:\n  pet:\n    slug: nope\n')
+    for slug in ('custom-pippa', 'lucifer'):
+        (tmp_path/'pets'/slug).mkdir(parents=True)
+        (tmp_path/'pets'/slug/'spritesheet.webp').write_bytes(make_sheet(8, 9))
+    assert gallery._pet_config(tmp_path) == (True, 'lucifer')
+    assert gallery.active_pet_source(tmp_path)[0] == 'lucifer'
